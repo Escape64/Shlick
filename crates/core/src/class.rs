@@ -12,20 +12,26 @@ pub enum Class {
     Warrior,
     Wizard,
     Rogue,
+    Monk,
     Paladin,
     Bard,
+    Berserker,
+    Ranger,
 }
 
 /// Свободные очки, которые игрок распределяет при создании персонажа.
 pub const CREATION_POINTS: u8 = 3;
 
 impl Class {
-    pub const ALL: [Class; 5] = [
+    pub const ALL: [Class; 8] = [
         Class::Warrior,
         Class::Wizard,
         Class::Rogue,
+        Class::Monk,
         Class::Paladin,
         Class::Bard,
+        Class::Berserker,
+        Class::Ranger,
     ];
 
     pub fn name_ru(self) -> &'static str {
@@ -35,18 +41,25 @@ impl Class {
             Class::Rogue => "вор",
             Class::Paladin => "паладин",
             Class::Bard => "бард",
+            Class::Monk => "монах",
+            Class::Berserker => "берсерк",
+            Class::Ranger => "следопыт",
         }
     }
 
     /// Стартовые характеристики. Сумма у всех классов одинаковая — различие
     /// в распределении, а не в щедрости.
     pub fn base_stats(self) -> Stats {
+        // Порядок: интеллект, ловкость, сила, выносливость.
         match self {
-            Class::Wizard => Stats::new(6, 3, 2),
-            Class::Rogue => Stats::new(3, 6, 2),
-            Class::Warrior => Stats::new(2, 3, 6),
-            Class::Paladin => Stats::new(4, 2, 5),
-            Class::Bard => Stats::new(4, 5, 2),
+            Class::Wizard => Stats::new(6, 3, 2, 3),
+            Class::Rogue => Stats::new(3, 6, 2, 3),
+            Class::Warrior => Stats::new(2, 3, 6, 3),
+            Class::Monk => Stats::new(2, 3, 3, 6),
+            Class::Paladin => Stats::new(5, 2, 5, 2),
+            Class::Bard => Stats::new(5, 5, 2, 2),
+            Class::Berserker => Stats::new(2, 5, 5, 2),
+            Class::Ranger => Stats::new(2, 5, 2, 5),
         }
     }
 
@@ -57,8 +70,11 @@ impl Class {
             Class::Wizard => &[Stat::Intellect],
             Class::Rogue => &[Stat::Agility],
             Class::Warrior => &[Stat::Strength],
+            Class::Monk => &[Stat::Endurance],
             Class::Paladin => &[Stat::Strength, Stat::Intellect],
             Class::Bard => &[Stat::Intellect, Stat::Agility],
+            Class::Berserker => &[Stat::Strength, Stat::Agility],
+            Class::Ranger => &[Stat::Agility, Stat::Endurance],
         }
     }
 
@@ -69,8 +85,11 @@ impl Class {
             Class::Wizard => "Много печатает — много знает.",
             Class::Rogue => "Живёт на кликах и находит то, что плохо лежит.",
             Class::Warrior => "Таскает мышью — таскает и врагов.",
-            Class::Paladin => "Ровный и живучий, но растёт неспешно.",
+            Class::Monk => "Идёт дальше всех и видит больше по дороге.",
+            Class::Paladin => "Ровный и живучий: берёт не темпом, а тем, что не падает.",
             Class::Bard => "Ценит разнообразие больше, чем усердие.",
+            Class::Berserker => "Бьёт первым и сильно, но выдыхается.",
+            Class::Ranger => "Найдёт дорогу там, где её нет.",
         }
     }
 
@@ -79,6 +98,26 @@ impl Class {
         match self {
             Class::Paladin => 0.85,
             _ => 1.0,
+        }
+    }
+
+    /// Насколько дальше класс уходит за тот же интервал работы.
+    ///
+    /// Монах отличается не силой удара, а темпом путешествия: он проходит
+    /// больше и потому чаще натыкается на события. Это единственный класс,
+    /// который меняет не персонажа, а количество самой игры.
+    pub fn steps_rate(self) -> f64 {
+        match self {
+            Class::Monk => 1.5,
+            _ => 1.0,
+        }
+    }
+
+    /// Во сколько раз чаще класс встречает события в дороге.
+    pub fn event_rate(self) -> u64 {
+        match self {
+            Class::Monk => 2,
+            _ => 1,
         }
     }
 }
@@ -91,6 +130,7 @@ pub struct CharacterDraft {
     pub spent_intellect: u8,
     pub spent_agility: u8,
     pub spent_strength: u8,
+    pub spent_endurance: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,11 +166,12 @@ impl CharacterDraft {
             spent_intellect: 0,
             spent_agility: 0,
             spent_strength: 0,
+            spent_endurance: 0,
         }
     }
 
     pub fn spent(&self) -> u8 {
-        self.spent_intellect + self.spent_agility + self.spent_strength
+        self.spent_intellect + self.spent_agility + self.spent_strength + self.spent_endurance
     }
 
     /// Итоговые характеристики: классовая база плюс распределённые очки.
@@ -139,6 +180,7 @@ impl CharacterDraft {
         s.add(Stat::Intellect, self.spent_intellect);
         s.add(Stat::Agility, self.spent_agility);
         s.add(Stat::Strength, self.spent_strength);
+        s.add(Stat::Endurance, self.spent_endurance);
         s
     }
 
@@ -199,20 +241,27 @@ mod tests {
     }
 
     #[test]
-    fn три_чистых_класса_покрывают_три_характеристики() {
+    fn у_каждой_характеристики_есть_класс_который_на_неё_опирается() {
+        for stat in Stat::ALL {
+            assert!(
+                Class::ALL.iter().any(|c| c.primary().contains(&stat)),
+                "{}: ни один класс на неё не опирается",
+                stat.name_ru()
+            );
+        }
+    }
+
+    #[test]
+    fn чистые_классы_не_пересекаются() {
         let pure: Vec<Stat> = Class::ALL
             .iter()
             .filter(|c| c.primary().len() == 1)
             .map(|c| c.primary()[0])
             .collect();
-        assert_eq!(pure.len(), 3);
-        for stat in Stat::ALL {
-            assert!(
-                pure.contains(&stat),
-                "{} без чистого класса",
-                stat.name_ru()
-            );
-        }
+        let mut unique = pure.clone();
+        unique.sort_by_key(|s| s.short_ru());
+        unique.dedup();
+        assert_eq!(pure.len(), unique.len(), "два класса делят одну опору");
     }
 
     #[test]

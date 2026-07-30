@@ -7,7 +7,7 @@
 //! Работает всё это в отдельном потоке со своим циклом выполнения, потому что
 //! иначе перехватчик блокирует поток, в котором создан.
 
-use crate::{Capture, CaptureError, GestureTracker, Permission};
+use crate::{Capture, CaptureError, GestureTracker, Permission, ScrollCoalescer};
 use core_foundation::base::TCFType;
 use core_foundation::runloop::{kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRunLoop};
 use core_foundation::string::CFString;
@@ -95,6 +95,7 @@ where
             let started = Instant::now();
             let left = GestureTracker::new();
             let right = GestureTracker::new();
+            let scroll = ScrollCoalescer::new();
 
             let emit = |kind: ActionKind, sink: &F| {
                 let at_ms = started.elapsed().as_millis() as u64;
@@ -114,6 +115,7 @@ where
                     CGEventType::RightMouseDown,
                     CGEventType::RightMouseUp,
                     CGEventType::RightMouseDragged,
+                    CGEventType::ScrollWheel,
                 ],
                 move |_proxy, event_type, event| {
                     match event_type {
@@ -132,6 +134,14 @@ where
                         CGEventType::LeftMouseUp => {
                             if let Some(kind) = left.on_release() {
                                 emit(kind, &sink);
+                            }
+                        }
+                        CGEventType::ScrollWheel => {
+                            // Колесо шлёт события очередью; засчитываем начало
+                            // движения, а не каждый щелчок.
+                            let at = started.elapsed().as_millis() as u64;
+                            if scroll.accept(at) {
+                                emit(ActionKind::Scroll, &sink);
                             }
                         }
                         CGEventType::RightMouseDown => right.on_press(),

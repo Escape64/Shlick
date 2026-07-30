@@ -70,6 +70,45 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX journal_by_character ON journal (character_id, at);
     "#,
+    // 2: путешествие
+    r#"
+    -- Сколько шагов пройдено с прошлого события с выбором. От этого зависит
+    -- вероятность, что при открытии приложения предложат новое: пока
+    -- персонаж стоит на месте, счётчик не растёт.
+    ALTER TABLE characters ADD COLUMN steps_since_choice INTEGER NOT NULL DEFAULT 0;
+
+    -- Событие ждёт решения игрока сколько угодно долго. Оно не всплывает
+    -- само и не забирает фокус — человек увидит его, когда сам откроет окно.
+    CREATE TABLE pending_choice (
+        character_id INTEGER PRIMARY KEY REFERENCES characters(id),
+        at           INTEGER NOT NULL,
+        template     TEXT    NOT NULL
+    );
+    "#,
+    // 3: сколько событий герой уже повидал
+    r#"
+    -- От этих счётчиков зависит, как скоро придёт следующее событие. В начале
+    -- пути они идут часто, потом разрежаются: пустой первый день выглядит как
+    -- сломанная программа, а не как тихое путешествие.
+    ALTER TABLE characters ADD COLUMN choices_seen INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE characters ADD COLUMN minor_seen   INTEGER NOT NULL DEFAULT 0;
+    "#,
+    // 4: привалы
+    r#"
+    -- Пауза в работе — это привал в путешествии. Считаем их отдельно: первый
+    -- привал в жизни героя не пустует никогда, дальше события на нём редеют.
+    ALTER TABLE characters ADD COLUMN rests_seen INTEGER NOT NULL DEFAULT 0;
+    "#,
+    // 5: выносливость
+    r#"
+    -- Четвёртая характеристика: её растит прокрутка колеса. Существующим
+    -- героям ставим базовое значение — они не виноваты, что играли, когда
+    -- скролл ещё не считался.
+    ALTER TABLE characters ADD COLUMN endurance INTEGER NOT NULL DEFAULT 3;
+
+    -- Счётчик прокруток в журнале активности.
+    ALTER TABLE activity ADD COLUMN scrolls INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 pub fn current_version(conn: &Connection) -> Result<u32> {

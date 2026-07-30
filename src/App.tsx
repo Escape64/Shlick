@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import CreateCharacter from "./CreateCharacter";
+import { Journal, PendingChoice } from "./Journey";
 import "./App.css";
 
 type CharacterView = {
@@ -15,14 +16,19 @@ type CharacterView = {
   intellect: number;
   agility: number;
   strength: number;
+  endurance: number;
   archived: boolean;
 };
 
+type Choice = { id: string; prompt: string; options: string[] };
+
 type Snapshot = {
+  has_choice: boolean;
   character: CharacterView | null;
   keys: number;
   clicks: number;
   drags: number;
+  scrolls: number;
   rejected: number;
   ticks: number;
   recent: string[];
@@ -111,7 +117,15 @@ function Bar({ label, value }: { label: string; value: number }) {
   );
 }
 
-function Live({ snap, hero }: { snap: Snapshot; hero: CharacterView }) {
+function Live({
+  snap,
+  hero,
+  journalKey,
+}: {
+  snap: Snapshot;
+  hero: CharacterView;
+  journalKey: number;
+}) {
   return (
     <div className="panel">
       <h1>
@@ -121,23 +135,29 @@ function Live({ snap, hero }: { snap: Snapshot; hero: CharacterView }) {
         <div style={{ width: `${Math.round(hero.progress * 100)}%` }} />
       </div>
       <p className="muted">
-        {hero.total_xp} опыта · {snap.ticks} отрезков за этот запуск
+        {hero.total_xp} опыта · {hero.steps} шагов пройдено · {snap.ticks}{" "}
+        отрезков за этот запуск
       </p>
 
       <Bar label="ИНТ" value={hero.intellect} />
       <Bar label="ЛОВ" value={hero.agility} />
       <Bar label="СИЛ" value={hero.strength} />
+      <Bar label="ВЫН" value={hero.endurance} />
 
       <div className="counts">
         <span>клавиш: {snap.keys}</span>
         <span>кликов: {snap.clicks}</span>
         <span>драгов: {snap.drags}</span>
+        <span>прокруток: {snap.scrolls}</span>
         {snap.rejected > 0 && (
           <span className="rejected">
             отброшено как машинный ритм: {snap.rejected}
           </span>
         )}
       </div>
+
+      <h2>Дневник путешествия</h2>
+      <Journal reloadKey={journalKey} />
 
       <h2>Броски</h2>
       {snap.recent.length === 0 ? (
@@ -158,6 +178,8 @@ function Live({ snap, hero }: { snap: Snapshot; hero: CharacterView }) {
 export default function App() {
   const [permission, setPermission] = useState<PermissionState | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [journalKey, setJournalKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   async function refreshPermission() {
@@ -180,7 +202,13 @@ export default function App() {
   useEffect(() => {
     if (permission !== "granted") return;
     const poll = async () => setSnap(await invoke<Snapshot>("snapshot"));
-    poll();
+    // Открытие окна — единственный момент, когда может появиться событие
+    // с выбором. В фоне программа молчит.
+    (async () => {
+      await invoke("on_open");
+      setChoice(await invoke<Choice | null>("pending_choice"));
+      await poll();
+    })();
     const id = setInterval(poll, 1000);
     return () => clearInterval(id);
   }, [permission]);
@@ -210,7 +238,17 @@ export default function App() {
   return (
     <>
       {error && <p className="error">{error}</p>}
-      <Live snap={snap} hero={snap.character} />
+      {choice && (
+        <PendingChoice
+          choice={choice}
+          onAnswered={async () => {
+            setChoice(null);
+            setJournalKey((k) => k + 1);
+            setSnap(await invoke<Snapshot>("snapshot"));
+          }}
+        />
+      )}
+      <Live snap={snap} hero={snap.character} journalKey={journalKey} />
     </>
   );
 }

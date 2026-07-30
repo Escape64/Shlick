@@ -79,7 +79,9 @@ fn негодная_заготовка_не_сохраняется() {
 fn персонажей_может_быть_несколько_а_активный_один() {
     let s = store();
     let a = s.create_character(&draft("Первый", Class::Wizard)).unwrap();
-    let b = s.create_character(&draft("Второй", Class::Warrior)).unwrap();
+    let b = s
+        .create_character(&draft("Второй", Class::Warrior))
+        .unwrap();
 
     assert_eq!(s.characters().unwrap().len(), 2);
     assert_eq!(s.active_character().unwrap().unwrap().id, b);
@@ -99,25 +101,42 @@ fn персонажей_может_быть_несколько_а_активны
 fn переключение_на_несуществующего_отклоняется() {
     let s = store();
     s.create_character(&draft("Артём", Class::Wizard)).unwrap();
-    assert!(matches!(s.set_active(999), Err(Error::NoSuchCharacter(999))));
+    assert!(matches!(
+        s.set_active(999),
+        Err(Error::NoSuchCharacter(999))
+    ));
 }
 
 #[test]
 fn неактивный_персонаж_замирает() {
     let s = store();
     let a = s.create_character(&draft("Первый", Class::Wizard)).unwrap();
-    let b = s.create_character(&draft("Второй", Class::Warrior)).unwrap();
+    let b = s
+        .create_character(&draft("Второй", Class::Warrior))
+        .unwrap();
 
     // Активен второй; опыт капает ему.
-    s.record_activity(b, ActivityRecord { xp: 50, ..Default::default() })
-        .unwrap();
+    s.record_activity(
+        b,
+        ActivityRecord {
+            xp: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(s.character(a).unwrap().total_xp, 0);
     assert_eq!(s.character(b).unwrap().total_xp, 50);
 
     // Переключились — прогресс первого на месте, второго тоже.
     s.set_active(a).unwrap();
-    s.record_activity(a, ActivityRecord { xp: 30, ..Default::default() })
-        .unwrap();
+    s.record_activity(
+        a,
+        ActivityRecord {
+            xp: 30,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(s.character(a).unwrap().total_xp, 30);
     assert_eq!(s.character(b).unwrap().total_xp, 50);
 }
@@ -126,8 +145,14 @@ fn неактивный_персонаж_замирает() {
 fn архивный_персонаж_не_удаляется() {
     let s = store();
     let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
-    s.record_activity(id, ActivityRecord { xp: 700, ..Default::default() })
-        .unwrap();
+    s.record_activity(
+        id,
+        ActivityRecord {
+            xp: 700,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     s.archive(id).unwrap();
 
     let c = s.character(id).unwrap();
@@ -164,8 +189,14 @@ fn прореживание_журнала_не_трогает_опыт() {
     let s = store();
     let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
     for _ in 0..5 {
-        s.record_activity(id, ActivityRecord { xp: 100, ..Default::default() })
-            .unwrap();
+        s.record_activity(
+            id,
+            ActivityRecord {
+                xp: 100,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
     // Записи только что созданы, поэтому старше суток ничего нет.
     assert_eq!(s.prune_activity(1).unwrap(), 0);
@@ -221,4 +252,172 @@ fn внешность_по_умолчанию_пустой_список() {
     let s = store();
     let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
     assert_eq!(s.character(id).unwrap().appearance, "[]");
+}
+
+#[test]
+fn шаги_двигают_и_общий_путь_и_счётчик_до_события() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Rogue)).unwrap();
+    s.add_steps(id, 250).unwrap();
+    assert_eq!(s.character(id).unwrap().steps, 250);
+    assert_eq!(s.steps_since_choice(id).unwrap(), 250);
+}
+
+#[test]
+fn отложенное_событие_обнуляет_счётчик_шагов() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Rogue)).unwrap();
+    s.add_steps(id, 900).unwrap();
+    s.set_pending_choice(id, "river").unwrap();
+
+    assert_eq!(s.pending_choice(id).unwrap().as_deref(), Some("river"));
+    assert_eq!(s.steps_since_choice(id).unwrap(), 0, "счётчик сбрасывается");
+    assert_eq!(s.character(id).unwrap().steps, 900, "общий путь не трогаем");
+}
+
+#[test]
+fn ожидающее_событие_на_персонажа_не_больше_одного() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Bard)).unwrap();
+    s.set_pending_choice(id, "river").unwrap();
+    s.set_pending_choice(id, "chest").unwrap();
+
+    // Очередь не копится: вернувшийся из отпуска не должен получить десяток
+    // вопросов подряд.
+    let rows: i64 = s
+        .conn
+        .query_row("SELECT COUNT(*) FROM pending_choice", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    assert_eq!(s.pending_choice(id).unwrap().as_deref(), Some("chest"));
+}
+
+#[test]
+fn событие_ждёт_пока_его_не_разрешат() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Warrior)).unwrap();
+    s.set_pending_choice(id, "cart").unwrap();
+    assert!(s.pending_choice(id).unwrap().is_some());
+
+    s.clear_pending_choice(id).unwrap();
+    assert!(s.pending_choice(id).unwrap().is_none());
+}
+
+#[test]
+fn у_разных_персонажей_свои_ожидающие_события() {
+    let s = store();
+    let a = s.create_character(&draft("Первый", Class::Wizard)).unwrap();
+    let b = s
+        .create_character(&draft("Второй", Class::Warrior))
+        .unwrap();
+    s.set_pending_choice(a, "river").unwrap();
+
+    assert_eq!(s.pending_choice(a).unwrap().as_deref(), Some("river"));
+    assert!(s.pending_choice(b).unwrap().is_none());
+}
+
+#[test]
+fn опыт_за_событие_начисляется_отдельно_от_интервалов() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
+    s.add_xp(id, 90).unwrap();
+    assert_eq!(s.character(id).unwrap().total_xp, 90);
+    // В журнал активности при этом ничего не легло: событие — не работа.
+    assert_eq!(s.activity_count(id).unwrap(), 0);
+}
+
+#[test]
+fn старая_база_доезжает_до_новой_схемы() {
+    // Заводим базу так, как её создала бы первая версия программы, и
+    // проверяем, что миграции доводят её до текущей, не потеряв данные.
+    let dir = std::env::temp_dir().join(format!("shlick-migrate-{}", now_ms()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shlick.db");
+
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE characters (
+                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, class TEXT NOT NULL,
+                 intellect INTEGER NOT NULL, agility INTEGER NOT NULL,
+                 strength INTEGER NOT NULL, total_xp INTEGER NOT NULL DEFAULT 0,
+                 steps INTEGER NOT NULL DEFAULT 0,
+                 appearance TEXT NOT NULL DEFAULT '[]',
+                 created_at INTEGER NOT NULL, archived_at INTEGER);
+             CREATE TABLE player (only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
+                 id TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE active_character (only_one INTEGER PRIMARY KEY CHECK (only_one = 1),
+                 character_id INTEGER NOT NULL REFERENCES characters(id));
+             CREATE TABLE activity (id INTEGER PRIMARY KEY, character_id INTEGER NOT NULL,
+                 at INTEGER NOT NULL, keys INTEGER NOT NULL, clicks INTEGER NOT NULL,
+                 drags INTEGER NOT NULL, rejected INTEGER NOT NULL, xp INTEGER NOT NULL);
+             CREATE TABLE journal (id INTEGER PRIMARY KEY, character_id INTEGER NOT NULL,
+                 at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
+             INSERT INTO characters (name, class, intellect, agility, strength, total_xp, created_at)
+                 VALUES ('Старый', 'wizard', 9, 3, 2, 1234, 1);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), latest_version());
+    let c = s.character(1).unwrap();
+    assert_eq!(c.name, "Старый");
+    assert_eq!(c.total_xp, 1234, "прогресс пережил миграцию");
+    assert_eq!(
+        s.steps_since_choice(1).unwrap(),
+        0,
+        "новая колонка со значением по умолчанию"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn привалы_считаются_отдельно_от_событий() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Warrior)).unwrap();
+    assert_eq!(s.character(id).unwrap().rests_seen, 0);
+
+    s.count_rest(id).unwrap();
+    s.count_rest(id).unwrap();
+    let c = s.character(id).unwrap();
+    assert_eq!(c.rests_seen, 2);
+    assert_eq!(c.minor_seen, 0, "привалы не путаются с дорожными событиями");
+    assert_eq!(c.choices_seen, 0);
+}
+
+#[test]
+fn выносливость_сохраняется_и_читается() {
+    let s = store();
+    let mut d = CharacterDraft::new("Артём", Class::Paladin);
+    d.spent_endurance = 3;
+    let id = s.create_character(&d).unwrap();
+    let c = s.character(id).unwrap();
+    assert_eq!(c.stats.endurance, Class::Paladin.base_stats().endurance + 3);
+}
+
+#[test]
+fn прокрутки_попадают_в_журнал_активности() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
+    s.record_activity(
+        id,
+        ActivityRecord {
+            scrolls: 7,
+            xp: 5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let n: i64 = s
+        .conn
+        .query_row(
+            "SELECT scrolls FROM activity WHERE character_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 7);
 }

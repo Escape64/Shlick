@@ -8,6 +8,7 @@ type ClassCard = {
   intellect: number;
   agility: number;
   strength: number;
+  endurance: number;
   primary: string[];
 };
 
@@ -15,17 +16,19 @@ type Preview = {
   intellect: number;
   agility: number;
   strength: number;
+  endurance: number;
   spent: number;
   error: string | null;
 };
 
-const STAT_KEYS = ["intellect", "agility", "strength"] as const;
+const STAT_KEYS = ["intellect", "agility", "strength", "endurance"] as const;
 type StatKey = (typeof STAT_KEYS)[number];
 
 const STAT_LABEL: Record<StatKey, string> = {
   intellect: "ИНТ",
   agility: "ЛОВ",
   strength: "СИЛ",
+  endurance: "ВЫН",
 };
 
 // Подсказка про стиль работы. Класс необратим, поэтому человек должен
@@ -35,8 +38,11 @@ const WORK_HINT: Record<string, string> = {
   wizard: "много печатаете",
   rogue: "много кликаете",
   warrior: "много таскаете мышью",
-  paladin: "печатаете и таскаете поровну",
+  paladin: "печатаете и таскаете мышью поровну",
   bard: "печатаете и кликаете вперемешку",
+  monk: "подолгу читаете и листаете",
+  berserker: "кликаете и таскаете мышью",
+  ranger: "кликаете и подолгу листаете",
 };
 
 export default function CreateCharacter({ onCreated }: { onCreated: () => void }) {
@@ -48,6 +54,7 @@ export default function CreateCharacter({ onCreated }: { onCreated: () => void }
     intellect: 0,
     agility: 0,
     strength: 0,
+    endurance: 0,
   });
   const [preview, setPreview] = useState<Preview | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -65,10 +72,11 @@ export default function CreateCharacter({ onCreated }: { onCreated: () => void }
       intellect: spent.intellect,
       agility: spent.agility,
       strength: spent.strength,
+      endurance: spent.endurance,
     }).then(setPreview);
   }, [name, classId, spent]);
 
-  const left = points - (spent.intellect + spent.agility + spent.strength);
+  const left = points - STAT_KEYS.reduce((sum, k) => sum + spent[k], 0);
   const chosen = classes.find((c) => c.id === classId);
   const ready = preview?.error == null;
 
@@ -89,6 +97,7 @@ export default function CreateCharacter({ onCreated }: { onCreated: () => void }
         intellect: spent.intellect,
         agility: spent.agility,
         strength: spent.strength,
+        endurance: spent.endurance,
       });
       onCreated();
     } catch (e) {
@@ -121,7 +130,8 @@ export default function CreateCharacter({ onCreated }: { onCreated: () => void }
           >
             <b>{c.name}</b>
             <span className="base">
-              ИНТ {c.intellect} · ЛОВ {c.agility} · СИЛ {c.strength}
+              ИНТ {c.intellect} · ЛОВ {c.agility} · СИЛ {c.strength} · ВЫН{" "}
+              {c.endurance}
             </span>
             <span className="muted">{c.hint}</span>
           </button>

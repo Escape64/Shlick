@@ -6,7 +6,9 @@
 mod session;
 
 use serde::Serialize;
-use session::{permission_label, CharacterView, Session, Snapshot};
+use session::{
+    permission_label, CharacterView, ChoiceView, JournalEntry, OutcomeView, Session, Snapshot,
+};
 use shlick_core::{
     class::{CharacterDraft, Class, CREATION_POINTS},
     stats::Stat,
@@ -22,6 +24,7 @@ pub struct ClassCard {
     intellect: u8,
     agility: u8,
     strength: u8,
+    endurance: u8,
     /// Короткие названия опорных характеристик — для подсветки в списке.
     primary: Vec<String>,
 }
@@ -33,6 +36,9 @@ pub(crate) fn class_id(class: Class) -> &'static str {
         Class::Rogue => "rogue",
         Class::Paladin => "paladin",
         Class::Bard => "bard",
+        Class::Monk => "monk",
+        Class::Berserker => "berserker",
+        Class::Ranger => "ranger",
     }
 }
 
@@ -57,6 +63,7 @@ fn classes() -> Vec<ClassCard> {
                 intellect: s.intellect,
                 agility: s.agility,
                 strength: s.strength,
+                endurance: s.endurance,
                 primary: class
                     .primary()
                     .iter()
@@ -78,6 +85,7 @@ pub struct DraftPreview {
     intellect: u8,
     agility: u8,
     strength: u8,
+    endurance: u8,
     spent: u8,
     /// Пусто, если заготовку можно подтверждать.
     error: Option<String>,
@@ -92,6 +100,7 @@ fn preview_draft(
     intellect: u8,
     agility: u8,
     strength: u8,
+    endurance: u8,
 ) -> Result<DraftPreview, String> {
     let class = class_by_id(&class_id).ok_or_else(|| format!("неизвестный класс: {class_id}"))?;
     let draft = CharacterDraft {
@@ -100,12 +109,14 @@ fn preview_draft(
         spent_intellect: intellect,
         spent_agility: agility,
         spent_strength: strength,
+        spent_endurance: endurance,
     };
     let stats = draft.stats();
     Ok(DraftPreview {
         intellect: stats.get(Stat::Intellect),
         agility: stats.get(Stat::Agility),
         strength: stats.get(Stat::Strength),
+        endurance: stats.get(Stat::Endurance),
         spent: draft.spent(),
         error: draft.validate().err().map(|e| e.message_ru()),
     })
@@ -155,6 +166,7 @@ fn create_character(
     intellect: u8,
     agility: u8,
     strength: u8,
+    endurance: u8,
 ) -> Result<i64, String> {
     let class = class_by_id(&class_id).ok_or_else(|| format!("неизвестный класс: {class_id}"))?;
     let draft = CharacterDraft {
@@ -163,6 +175,7 @@ fn create_character(
         spent_intellect: intellect,
         spent_agility: agility,
         spent_strength: strength,
+        spent_endurance: endurance,
     };
     state.create_character(&draft)
 }
@@ -176,6 +189,33 @@ fn switch_character(state: tauri::State<'_, Session>, id: i64) -> Result<(), Str
 #[tauri::command]
 fn archive_character(state: tauri::State<'_, Session>, id: i64) -> Result<(), String> {
     state.archive_character(id)
+}
+
+/// Игрок открыл окно.
+///
+/// Единственный момент, когда может появиться событие с выбором. В фоне
+/// программа молчит: всё, что перехватывает фокус, противоречит замыслу.
+#[tauri::command]
+fn on_open(state: tauri::State<'_, Session>) -> Result<(), String> {
+    state.on_open()
+}
+
+/// Событие, ожидающее решения. Ждёт сколько угодно долго.
+#[tauri::command]
+fn pending_choice(state: tauri::State<'_, Session>) -> Result<Option<ChoiceView>, String> {
+    state.pending_choice()
+}
+
+/// Ответить на событие.
+#[tauri::command]
+fn answer_choice(state: tauri::State<'_, Session>, option: usize) -> Result<OutcomeView, String> {
+    state.answer_choice(option)
+}
+
+/// Дневник путешествия, свежие записи первыми.
+#[tauri::command]
+fn journal(state: tauri::State<'_, Session>, limit: u32) -> Result<Vec<JournalEntry>, String> {
+    state.journal(limit)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -200,7 +240,11 @@ pub fn run() {
             characters,
             create_character,
             switch_character,
-            archive_character
+            archive_character,
+            on_open,
+            pending_choice,
+            answer_choice,
+            journal
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить приложение");

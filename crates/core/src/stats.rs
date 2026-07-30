@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Три характеристики, привязанные к типам ввода.
+/// Характеристики, привязанные к типам ввода.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stat {
     /// Печатание на клавиатуре.
@@ -11,16 +11,27 @@ pub enum Stat {
     Agility,
     /// Перетаскивания мышкой.
     Strength,
+    /// Прокрутка колесом.
+    ///
+    /// Скролл — действие дешёвое и долгое: его делают не рывком, а часами.
+    /// Поэтому он и растит выносливость, а не силу или ловкость.
+    Endurance,
 }
 
 impl Stat {
-    pub const ALL: [Stat; 3] = [Stat::Intellect, Stat::Agility, Stat::Strength];
+    pub const ALL: [Stat; 4] = [
+        Stat::Intellect,
+        Stat::Agility,
+        Stat::Strength,
+        Stat::Endurance,
+    ];
 
     pub fn name_ru(self) -> &'static str {
         match self {
             Stat::Intellect => "интеллект",
             Stat::Agility => "ловкость",
             Stat::Strength => "сила",
+            Stat::Endurance => "выносливость",
         }
     }
 
@@ -29,6 +40,7 @@ impl Stat {
             Stat::Intellect => "ИНТ",
             Stat::Agility => "ЛОВ",
             Stat::Strength => "СИЛ",
+            Stat::Endurance => "ВЫН",
         }
     }
 }
@@ -38,6 +50,7 @@ pub struct Stats {
     pub intellect: u8,
     pub agility: u8,
     pub strength: u8,
+    pub endurance: u8,
 }
 
 /// Верхняя граница характеристики.
@@ -58,11 +71,12 @@ pub fn modifier_for(value: u8) -> i32 {
 }
 
 impl Stats {
-    pub const fn new(intellect: u8, agility: u8, strength: u8) -> Self {
+    pub const fn new(intellect: u8, agility: u8, strength: u8, endurance: u8) -> Self {
         Self {
             intellect,
             agility,
             strength,
+            endurance,
         }
     }
 
@@ -71,6 +85,7 @@ impl Stats {
             Stat::Intellect => self.intellect,
             Stat::Agility => self.agility,
             Stat::Strength => self.strength,
+            Stat::Endurance => self.endurance,
         }
     }
 
@@ -80,6 +95,7 @@ impl Stats {
             Stat::Intellect => self.intellect = value,
             Stat::Agility => self.agility = value,
             Stat::Strength => self.strength = value,
+            Stat::Endurance => self.endurance = value,
         }
     }
 
@@ -93,7 +109,7 @@ impl Stats {
     }
 
     pub fn total(self) -> u32 {
-        self.intellect as u32 + self.agility as u32 + self.strength as u32
+        self.intellect as u32 + self.agility as u32 + self.strength as u32 + self.endurance as u32
     }
 }
 
@@ -123,7 +139,7 @@ mod tests {
 
     #[test]
     fn характеристика_упирается_в_потолок() {
-        let mut s = Stats::new(19, 1, 1);
+        let mut s = Stats::new(19, 1, 1, 1);
         s.add(Stat::Intellect, 50);
         assert_eq!(s.intellect, MAX_STAT);
     }
