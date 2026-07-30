@@ -21,10 +21,18 @@ pub enum ActionKind {
     Click,
     /// Перетаскивание: зажал, двинул, отпустил.
     Drag,
+    /// Прокрутка колесом. Одно движение пальца — одно действие, а не
+    /// полсотни событий колеса.
+    Scroll,
 }
 
 impl ActionKind {
-    pub const ALL: [ActionKind; 3] = [ActionKind::Key, ActionKind::Click, ActionKind::Drag];
+    pub const ALL: [ActionKind; 4] = [
+        ActionKind::Key,
+        ActionKind::Click,
+        ActionKind::Drag,
+        ActionKind::Scroll,
+    ];
 
     /// Какую характеристику качает этот тип действия.
     pub fn stat(self) -> Stat {
@@ -32,6 +40,7 @@ impl ActionKind {
             ActionKind::Key => Stat::Intellect,
             ActionKind::Click => Stat::Agility,
             ActionKind::Drag => Stat::Strength,
+            ActionKind::Scroll => Stat::Endurance,
         }
     }
 
@@ -40,6 +49,7 @@ impl ActionKind {
             ActionKind::Key => 0,
             ActionKind::Click => 1,
             ActionKind::Drag => 2,
+            ActionKind::Scroll => 3,
         }
     }
 }

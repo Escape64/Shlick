@@ -1,0 +1,68 @@
+# Проверка каждой правки.
+#
+# Собираем только под macOS, и это осознанно: перехват ввода написан пока
+# только для неё, а под Windows и Linux лежат честные заглушки. Добавить эти
+# платформы в матрицу стоит тогда, когда там появится настоящий код, — иначе
+# CI будет зелёным, ничего толком не проверяя.
+#
+# Сам бандл приложения здесь не собирается: `tauri build` требует сертификат
+# подписи `Shlick Dev`, которого на чужой машине нет. Проверяем то, что можно
+# проверить без него, — код, тесты и фронтенд.
+
+name: Проверка
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # На CI предупреждения — это ошибки. В проекте их ноль, и пусть так и будет.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Поставить Rust
+        run: rustup component add clippy rustfmt
+
+      - name: Кеш сборки
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Форматирование
+        run: cargo fmt --all --check
+
+      - name: Линтер
+        run: cargo clippy --all-targets --all-features
+
+      - name: Тесты
+        run: cargo test --all-features
+
+  frontend:
+    name: Интерфейс
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Зависимости
+        run: npm ci
+
+      - name: Типы и сборка
+        run: npm run build

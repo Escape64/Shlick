@@ -68,6 +68,12 @@ pub struct Character {
     pub appearance: String,
     pub created_at: i64,
     pub archived: bool,
+    /// Сколько событий с выбором герой уже разрешил.
+    pub choices_seen: u64,
+    /// Сколько мелких событий уже случилось.
+    pub minor_seen: u64,
+    /// Сколько привалов герой уже сделал.
+    pub rests_seen: u64,
 }
 
 impl Character {
@@ -82,6 +88,7 @@ pub struct ActivityRecord {
     pub keys: u32,
     pub clicks: u32,
     pub drags: u32,
+    pub scrolls: u32,
     /// Сколько типов действий отброшено как машинный ритм.
     pub rejected: u32,
     pub xp: u64,
@@ -99,6 +106,9 @@ struct RawCharacter {
     appearance: String,
     created_at: i64,
     archived: bool,
+    choices_seen: u64,
+    minor_seen: u64,
+    rests_seen: u64,
 }
 
 pub struct Store {
@@ -112,6 +122,9 @@ fn class_key(class: Class) -> &'static str {
         Class::Rogue => "rogue",
         Class::Paladin => "paladin",
         Class::Bard => "bard",
+        Class::Monk => "monk",
+        Class::Berserker => "berserker",
+        Class::Ranger => "ranger",
     }
 }
 
@@ -180,14 +193,15 @@ impl Store {
         let stats = draft.stats();
         self.conn.execute(
             "INSERT INTO characters
-               (name, class, intellect, agility, strength, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+               (name, class, intellect, agility, strength, endurance, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 draft.name.trim(),
                 class_key(draft.class),
                 stats.intellect,
                 stats.agility,
                 stats.strength,
+                stats.endurance,
                 now_ms()
             ],
         )?;
@@ -201,17 +215,21 @@ impl Store {
             id: row.get(0)?,
             name: row.get(1)?,
             class: row.get(2)?,
-            stats: Stats::new(row.get(3)?, row.get(4)?, row.get(5)?),
+            stats: Stats::new(row.get(3)?, row.get(4)?, row.get(5)?, row.get(14)?),
             total_xp: row.get::<_, i64>(6)? as u64,
             steps: row.get::<_, i64>(7)? as u64,
             appearance: row.get(8)?,
             created_at: row.get(9)?,
             archived: row.get::<_, Option<i64>>(10)?.is_some(),
+            choices_seen: row.get::<_, i64>(11)? as u64,
+            minor_seen: row.get::<_, i64>(12)? as u64,
+            rests_seen: row.get::<_, i64>(13)? as u64,
         })
     }
 
     const SELECT_CHARACTER: &'static str = "SELECT id, name, class, intellect, agility, strength,
-                total_xp, steps, appearance, created_at, archived_at
+                total_xp, steps, appearance, created_at, archived_at,
+                choices_seen, minor_seen, rests_seen, endurance
          FROM characters";
 
     fn build(raw: RawCharacter) -> Result<Character> {
@@ -225,6 +243,9 @@ impl Store {
             appearance: raw.appearance,
             created_at: raw.created_at,
             archived: raw.archived,
+            choices_seen: raw.choices_seen,
+            minor_seen: raw.minor_seen,
+            rests_seen: raw.rests_seen,
         })
     }
 
@@ -243,9 +264,10 @@ impl Store {
 
     /// Все персонажи, новые сверху. Архивные тоже здесь — их не удаляют.
     pub fn characters(&self) -> Result<Vec<Character>> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("{} ORDER BY created_at DESC", Self::SELECT_CHARACTER))?;
+        let mut stmt = self.conn.prepare(&format!(
+            "{} ORDER BY created_at DESC",
+            Self::SELECT_CHARACTER
+        ))?;
         let rows = stmt.query_map([], Self::read_character)?;
         rows.map(|r| Self::build(r?)).collect()
     }
@@ -298,14 +320,15 @@ impl Store {
     pub fn record_activity(&self, character_id: i64, rec: ActivityRecord) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "INSERT INTO activity (character_id, at, keys, clicks, drags, rejected, xp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO activity (character_id, at, keys, clicks, drags, scrolls, rejected, xp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 character_id,
                 now_ms(),
                 rec.keys,
                 rec.clicks,
                 rec.drags,
+                rec.scrolls,
                 rec.rejected,
                 rec.xp as i64
             ],
@@ -318,10 +341,95 @@ impl Store {
         Ok(())
     }
 
+    /// Начислить шаги. Растёт и общий путь, и счётчик до следующего события
+    /// с выбором.
     pub fn add_steps(&self, character_id: i64, steps: u64) -> Result<()> {
         self.conn.execute(
-            "UPDATE characters SET steps = steps + ?2 WHERE id = ?1",
+            "UPDATE characters
+             SET steps = steps + ?2, steps_since_choice = steps_since_choice + ?2
+             WHERE id = ?1",
             params![character_id, steps as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn steps_since_choice(&self, character_id: i64) -> Result<u64> {
+        Ok(self.conn.query_row(
+            "SELECT steps_since_choice FROM characters WHERE id = ?1",
+            params![character_id],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
+    }
+
+    /// Отложить событие до тех пор, пока игрок сам не откроет окно.
+    ///
+    /// На персонажа приходится не больше одного ожидающего события: копить
+    /// очередь незачем, иначе вернувшийся из отпуска получит десяток вопросов
+    /// подряд вместо игры.
+    pub fn set_pending_choice(&self, character_id: i64, template: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO pending_choice (character_id, at, template) VALUES (?1, ?2, ?3)
+             ON CONFLICT (character_id) DO UPDATE
+               SET at = excluded.at, template = excluded.template",
+            params![character_id, now_ms(), template],
+        )?;
+        tx.execute(
+            "UPDATE characters SET steps_since_choice = 0 WHERE id = ?1",
+            params![character_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pending_choice(&self, character_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT template FROM pending_choice WHERE character_id = ?1",
+                params![character_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    /// Отметить, что герой повидал ещё одно мелкое событие.
+    pub fn count_minor_event(&self, character_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE characters SET minor_seen = minor_seen + 1 WHERE id = ?1",
+            params![character_id],
+        )?;
+        Ok(())
+    }
+
+    /// Отметить сделанный привал.
+    pub fn count_rest(&self, character_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE characters SET rests_seen = rests_seen + 1 WHERE id = ?1",
+            params![character_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_pending_choice(&self, character_id: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM pending_choice WHERE character_id = ?1",
+            params![character_id],
+        )?;
+        tx.execute(
+            "UPDATE characters SET choices_seen = choices_seen + 1 WHERE id = ?1",
+            params![character_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Начислить опыт напрямую — за событие, а не за интервал работы.
+    pub fn add_xp(&self, character_id: i64, xp: u64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE characters SET total_xp = total_xp + ?2 WHERE id = ?1",
+            params![character_id, xp as i64],
         )?;
         Ok(())
     }

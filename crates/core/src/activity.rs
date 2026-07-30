@@ -46,6 +46,21 @@ pub const MECHANICAL_CV: f64 = 0.10;
 /// Потолок вклада объёма в бросок.
 pub const MAX_VOLUME_MODIFIER: i32 = 4;
 
+/// Свой, куда более низкий потолок вклада объёма для прокрутки.
+///
+/// Прокрутка — единственное действие с нулевой ценой: её можно делать не
+/// глядя, одним пальцем, под сериал. Платить за её объём столько же, сколько
+/// за печатание, — значит поощрять безделье. Поэтому объём здесь почти ничего
+/// не решает, а решает длительность (см. [`endurance_modifier`]).
+pub const MAX_SCROLL_VOLUME_MODIFIER: i32 = 1;
+
+/// Точка перегиба и потолок отдачи для прокрутки — заметно ниже общих.
+pub const SCROLL_SOFT_CAP: f64 = 12.0;
+pub const SCROLL_HARD_CAP: f64 = 24.0;
+
+/// Потолок серии: дольше минуты непрерывного чтения расти уже некуда.
+pub const MAX_ENDURANCE_STREAK: u32 = 6;
+
 /// Сложность проверки при прокачке.
 pub const TICK_DC: i32 = 12;
 
@@ -71,7 +86,7 @@ pub struct KindSummary {
 /// Итог интервала по всем типам действий.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TickSummary {
-    pub kinds: [KindSummary; 3],
+    pub kinds: [KindSummary; 4],
 }
 
 impl TickSummary {
@@ -117,7 +132,7 @@ impl ActivityPool {
 
     /// Закрыть интервал: подвести итог и очистить копилку.
     pub fn close_tick(&mut self) -> TickSummary {
-        let mut times: [Vec<u64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut times: [Vec<u64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         for a in self.actions.drain(..) {
             times[a.kind.index()].push(a.at_ms);
         }
@@ -126,7 +141,13 @@ impl ActivityPool {
             t.sort_unstable();
             let count = t.len() as u32;
             let mechanical = looks_mechanical(t);
-            let effective = if mechanical { 0.0 } else { diminish(count) };
+            let effective = if mechanical {
+                0.0
+            } else if kind == ActionKind::Scroll {
+                diminish_scroll(count)
+            } else {
+                diminish(count)
+            };
             KindSummary {
                 kind,
                 count,
@@ -148,6 +169,25 @@ pub fn diminish(count: u32) -> f64 {
         return 0.0;
     }
     (SOFT_CAP * (1.0 + count as f64 / SOFT_CAP).ln()).min(HARD_CAP)
+}
+
+/// Убывающая отдача для прокрутки — со своими, низкими порогами.
+pub fn diminish_scroll(count: u32) -> f64 {
+    if count == 0 {
+        return 0.0;
+    }
+    (SCROLL_SOFT_CAP * (1.0 + count as f64 / SCROLL_SOFT_CAP).ln()).min(SCROLL_HARD_CAP)
+}
+
+/// Вклад выносливости от **длительности**, а не от объёма.
+///
+/// Серия — это сколько интервалов подряд человек листал. Крутить быстрее
+/// бессмысленно: потолок берётся минутой чтения. Крутить дольше выгодно — но
+/// «дольше» здесь означает действительно сидеть и читать, а в это время
+/// ничего другого не делаешь. Фарм становится неотличим от честного чтения,
+/// и это лучшая из возможных защит.
+pub fn endurance_modifier(streak: u32) -> i32 {
+    (streak.min(MAX_ENDURANCE_STREAK) / 2) as i32
 }
 
 /// Похож ли ритм на машинный.
@@ -207,6 +247,7 @@ pub fn resolve_tick(
     class: Class,
     stats: Stats,
     summary: &TickSummary,
+    endurance_streak: u32,
 ) -> Vec<TickOutcome> {
     let variety = variety_bonus(class, summary);
     let mut out = Vec::new();
@@ -215,7 +256,13 @@ pub fn resolve_tick(
             continue;
         }
         let stat = k.kind.stat();
-        let modifier = stats.modifier(stat) + volume_modifier(k.effective) + variety;
+        let from_volume = if k.kind == ActionKind::Scroll {
+            volume_modifier(k.effective).min(MAX_SCROLL_VOLUME_MODIFIER)
+                + endurance_modifier(endurance_streak)
+        } else {
+            volume_modifier(k.effective)
+        };
+        let modifier = stats.modifier(stat) + from_volume + variety;
         let check = skill_check(rng, modifier, TICK_DC);
         let xp = if check.success {
             let raw = k.effective * XP_PER_EFFECTIVE * class.xp_rate();
@@ -314,6 +361,7 @@ mod tests {
             Class::Wizard,
             Class::Wizard.base_stats(),
             &summary,
+            0,
         );
         assert!(
             outcomes.is_empty(),
@@ -374,14 +422,91 @@ mod tests {
             Class::Wizard,
             Class::Wizard.base_stats(),
             &s,
+            0,
         );
         let b = resolve_tick(
             &mut Rng::from_seed(555),
             Class::Wizard,
             Class::Wizard.base_stats(),
             &s,
+            0,
         );
         assert_eq!(a, b);
+    }
+
+    fn scroll_tick(count: u32, seed: u64) -> TickSummary {
+        let mut pool = ActivityPool::new();
+        for t in human_times(count, 300, seed) {
+            pool.push(Action::new(ActionKind::Scroll, t));
+        }
+        pool.close_tick()
+    }
+
+    #[test]
+    fn объём_прокрутки_почти_ничего_не_решает() {
+        // Прокрутка — единственное действие с нулевой ценой. Если платить за
+        // её объём как за печатание, выгоднее станет листать под сериал.
+        let modest = volume_modifier(diminish_scroll(5)).min(MAX_SCROLL_VOLUME_MODIFIER);
+        let frantic = volume_modifier(diminish_scroll(40)).min(MAX_SCROLL_VOLUME_MODIFIER);
+        assert!(
+            frantic - modest <= 1,
+            "быстрая прокрутка не должна заметно обгонять спокойную"
+        );
+    }
+
+    #[test]
+    fn прокрутка_зачитывается_скромнее_печатания() {
+        for count in [5u32, 20, 40, 200] {
+            assert!(
+                diminish_scroll(count) < diminish(count),
+                "при {count} действиях прокрутка не должна весить как набор"
+            );
+        }
+    }
+
+    #[test]
+    fn выносливость_растёт_от_длительности() {
+        // Серия — это сколько интервалов подряд человек листал.
+        assert_eq!(endurance_modifier(0), 0);
+        assert!(endurance_modifier(MAX_ENDURANCE_STREAK) > endurance_modifier(1));
+        for streak in 1..50u32 {
+            assert!(endurance_modifier(streak) >= endurance_modifier(streak - 1));
+        }
+    }
+
+    #[test]
+    fn серия_упирается_в_потолок() {
+        // Минута чтения берёт максимум; дальше сидеть выгодно, но не бесконечно.
+        let at_cap = endurance_modifier(MAX_ENDURANCE_STREAK);
+        assert_eq!(endurance_modifier(MAX_ENDURANCE_STREAK * 100), at_cap);
+    }
+
+    #[test]
+    fn долгое_чтение_выгоднее_бешеной_прокрутки() {
+        let stats = Class::Monk.base_stats();
+        let frantic = scroll_tick(40, 1);
+        let steady = scroll_tick(6, 2);
+
+        let mut rng = Rng::from_seed(31);
+        let burst = resolve_tick(&mut rng, Class::Monk, stats, &frantic, 0);
+        let mut rng = Rng::from_seed(31);
+        let sustained = resolve_tick(&mut rng, Class::Monk, stats, &steady, MAX_ENDURANCE_STREAK);
+
+        assert!(
+            sustained[0].check.modifier > burst[0].check.modifier,
+            "спокойное долгое чтение должно давать больше, чем рывок: {} против {}",
+            sustained[0].check.modifier,
+            burst[0].check.modifier
+        );
+    }
+
+    #[test]
+    fn монах_проходит_больше_прочих() {
+        let e = 30.0;
+        assert!(
+            crate::journey::steps_for_tick_of(Class::Monk, e)
+                > crate::journey::steps_for_tick_of(Class::Wizard, e)
+        );
     }
 
     /// Балансный тест: фиксирует задуманный темп прокачки.
@@ -412,7 +537,7 @@ mod tests {
                     pool.push(Action::new(ActionKind::Key, t));
                 }
                 let s = pool.close_tick();
-                for o in resolve_tick(&mut rng, class, stats, &s) {
+                for o in resolve_tick(&mut rng, class, stats, &s, 0) {
                     total_xp += o.xp;
                 }
             }

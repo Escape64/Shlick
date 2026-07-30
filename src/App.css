@@ -296,3 +296,48 @@ button:disabled {
   align-self: center;
   color: var(--red);
 }
+
+/* --- путешествие --- */
+
+.panel.event {
+  margin-bottom: 16px;
+  border-color: var(--gold-dark);
+  box-shadow: inset 0 0 0 1px var(--gold), 0 3px 0 var(--parchment-dim);
+}
+
+.event h2 {
+  margin-top: 0;
+}
+
+.event-text {
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.journal {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.journal li {
+  display: flex;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--parchment-dim);
+}
+
+.journal li:last-child {
+  border-bottom: none;
+}
+
+.journal .when {
+  flex: 0 0 96px;
+  color: var(--wood);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.journal li.steps span:last-child {
+  color: var(--ink-soft);
+}
