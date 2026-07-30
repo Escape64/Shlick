@@ -157,27 +157,38 @@ fn characters(state: tauri::State<'_, Session>) -> Result<Vec<CharacterView>, St
     state.characters()
 }
 
-/// Создать героя. Класс после этого не сменить — только завести нового.
-#[tauri::command]
-fn create_character(
-    state: tauri::State<'_, Session>,
+/// Заготовка героя целиком — так команда принимает один аргумент вместо восьми.
+///
+/// Имена полей приводятся к camelCase: Tauri переименовывает только аргументы
+/// самой команды, а внутрь структуры не заглядывает — без этого интерфейсу
+/// пришлось бы слать `class_id`, ломая стиль остального кода.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewCharacter {
     name: String,
     class_id: String,
     intellect: u8,
     agility: u8,
     strength: u8,
     endurance: u8,
-) -> Result<i64, String> {
-    let class = class_by_id(&class_id).ok_or_else(|| format!("неизвестный класс: {class_id}"))?;
+    /// Внешность списком деталей, а не картинкой.
+    appearance: String,
+}
+
+/// Создать героя. Класс после этого не сменить — только завести нового.
+#[tauri::command]
+fn create_character(state: tauri::State<'_, Session>, hero: NewCharacter) -> Result<i64, String> {
+    let class = class_by_id(&hero.class_id)
+        .ok_or_else(|| format!("неизвестный класс: {}", hero.class_id))?;
     let draft = CharacterDraft {
-        name,
+        name: hero.name,
         class,
-        spent_intellect: intellect,
-        spent_agility: agility,
-        spent_strength: strength,
-        spent_endurance: endurance,
+        spent_intellect: hero.intellect,
+        spent_agility: hero.agility,
+        spent_strength: hero.strength,
+        spent_endurance: hero.endurance,
     };
-    state.create_character(&draft)
+    state.create_character(&draft, &hero.appearance)
 }
 
 /// Переключиться на другого героя. Прежний замирает, прогресс сохраняется.

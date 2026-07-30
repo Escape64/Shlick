@@ -421,3 +421,21 @@ fn прокрутки_попадают_в_журнал_активности() {
         .unwrap();
     assert_eq!(n, 7);
 }
+
+#[test]
+fn возвращение_к_архивному_герою_достаёт_его_из_архива() {
+    let s = store();
+    let a = s.create_character(&draft("Первый", Class::Wizard)).unwrap();
+    let b = s
+        .create_character(&draft("Второй", Class::Warrior))
+        .unwrap();
+    s.archive(a).unwrap();
+    assert!(s.character(a).unwrap().archived);
+
+    s.set_active(a).unwrap();
+    let c = s.character(a).unwrap();
+    assert!(!c.archived, "снова играем им — значит он не в архиве");
+    assert_eq!(s.active_character().unwrap().unwrap().id, a);
+    // Второй при этом в архив не уехал: он просто перестал быть активным.
+    assert!(!s.character(b).unwrap().archived);
+}

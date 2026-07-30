@@ -289,15 +289,24 @@ impl Store {
 
     /// Переключиться на персонажа. Прежний активный просто замирает:
     /// прокачка и путешествие идут только у активного.
+    ///
+    /// Возвращение к архивному герою достаёт его из архива: раз игрок снова
+    /// им играет, держать пометку «отложен» незачем.
     pub fn set_active(&self, id: i64) -> Result<()> {
         // Проверяем существование сами, чтобы вернуть понятную ошибку вместо
         // сообщения о нарушении внешнего ключа.
         self.character(id)?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO active_character (only_one, character_id) VALUES (1, ?1)
              ON CONFLICT (only_one) DO UPDATE SET character_id = excluded.character_id",
             params![id],
         )?;
+        tx.execute(
+            "UPDATE characters SET archived_at = NULL WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -398,6 +407,18 @@ impl Store {
         self.conn.execute(
             "UPDATE characters SET minor_seen = minor_seen + 1 WHERE id = ?1",
             params![character_id],
+        )?;
+        Ok(())
+    }
+
+    /// Сохранить внешность героя.
+    ///
+    /// Хранится списком идентификаторов деталей, а не готовой картинкой:
+    /// иначе правка стиля обнулила бы всех существующих персонажей.
+    pub fn set_appearance(&self, character_id: i64, appearance: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE characters SET appearance = ?2 WHERE id = ?1",
+            params![character_id, appearance],
         )?;
         Ok(())
     }

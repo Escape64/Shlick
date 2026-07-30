@@ -341,3 +341,109 @@ button:disabled {
 .journal li.steps span:last-child {
   color: var(--ink-soft);
 }
+
+/* --- внешность героя --- */
+
+.looks {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 12px;
+}
+
+.hero-frame {
+  padding: 10px;
+  background: var(--parchment);
+  border: 2px solid var(--wood-dark);
+  line-height: 0;
+}
+
+/* Пиксель спрайта крупнее пикселя интерфейса ровно вдвое. Сглаживание
+   выключено: без этого браузер размоет картинку при увеличении. */
+.hero {
+  image-rendering: pixelated;
+}
+
+.look-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.look-name {
+  width: 62px;
+  font-weight: 700;
+  color: var(--wood);
+}
+
+.look-count {
+  width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.hero-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.hero-head h1 {
+  margin: 0;
+}
+
+/* --- список героев --- */
+
+.heroes-link {
+  margin-left: auto;
+}
+
+.heroes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.hero-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  background: var(--parchment);
+  border: 2px solid var(--parchment-dim);
+}
+
+/* Тот, кем играют сейчас: прокачка идёт только ему. */
+.hero-card.current {
+  background: var(--paper);
+  border-color: var(--gold-dark);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+
+.hero-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.badge {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wood-dark);
+  background: var(--gold);
+  border: 1px solid var(--gold-dark);
+}
