@@ -1,0 +1,11 @@
+[package]
+name = "shlick-core"
+description = "Правила игры: кубики, проверки навыков, классы, прогрессия, учёт активности"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+# Зависимостей нет и быть не должно: ядро правил не знает ни про Tauri,
+# ни про операционную систему, ни про сеть. Только чистая логика и тесты.
+[dependencies]
+serde = { version = "1", features = ["derive"] }

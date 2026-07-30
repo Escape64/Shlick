@@ -1,0 +1,227 @@
+//! Приложение: тонкая оболочка вокруг [`shlick_core`].
+//!
+//! Правила игры сюда не переезжают. Здесь только связь с интерфейсом,
+//! операционной системой и хранилищем.
+
+mod session;
+
+use serde::Serialize;
+use session::{permission_label, CharacterView, Session, Snapshot};
+use shlick_core::{
+    class::{CharacterDraft, Class, CREATION_POINTS},
+    stats::Stat,
+};
+use tauri::Manager;
+
+/// Класс в том виде, в каком его показывает экран создания героя.
+#[derive(Serialize)]
+pub struct ClassCard {
+    id: String,
+    name: String,
+    hint: String,
+    intellect: u8,
+    agility: u8,
+    strength: u8,
+    /// Короткие названия опорных характеристик — для подсветки в списке.
+    primary: Vec<String>,
+}
+
+pub(crate) fn class_id(class: Class) -> &'static str {
+    match class {
+        Class::Warrior => "warrior",
+        Class::Wizard => "wizard",
+        Class::Rogue => "rogue",
+        Class::Paladin => "paladin",
+        Class::Bard => "bard",
+    }
+}
+
+fn class_by_id(id: &str) -> Option<Class> {
+    session::class_from_id(id)
+}
+
+/// Список классов с базовыми характеристиками.
+///
+/// Характеристики показываются игроку **до** выбора: класс необратим, и
+/// выбирать вслепую он не должен.
+#[tauri::command]
+fn classes() -> Vec<ClassCard> {
+    Class::ALL
+        .into_iter()
+        .map(|class| {
+            let s = class.base_stats();
+            ClassCard {
+                id: class_id(class).to_string(),
+                name: class.name_ru().to_string(),
+                hint: class.hint_ru().to_string(),
+                intellect: s.intellect,
+                agility: s.agility,
+                strength: s.strength,
+                primary: class
+                    .primary()
+                    .iter()
+                    .map(|st| st.short_ru().to_string())
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// Сколько свободных очков раздаётся при создании.
+#[tauri::command]
+fn creation_points() -> u8 {
+    CREATION_POINTS
+}
+
+#[derive(Serialize)]
+pub struct DraftPreview {
+    intellect: u8,
+    agility: u8,
+    strength: u8,
+    spent: u8,
+    /// Пусто, если заготовку можно подтверждать.
+    error: Option<String>,
+}
+
+/// Пересчитать заготовку персонажа: итоговые характеристики и что мешает
+/// нажать «Создать».
+#[tauri::command]
+fn preview_draft(
+    name: String,
+    class_id: String,
+    intellect: u8,
+    agility: u8,
+    strength: u8,
+) -> Result<DraftPreview, String> {
+    let class = class_by_id(&class_id).ok_or_else(|| format!("неизвестный класс: {class_id}"))?;
+    let draft = CharacterDraft {
+        name,
+        class,
+        spent_intellect: intellect,
+        spent_agility: agility,
+        spent_strength: strength,
+    };
+    let stats = draft.stats();
+    Ok(DraftPreview {
+        intellect: stats.get(Stat::Intellect),
+        agility: stats.get(Stat::Agility),
+        strength: stats.get(Stat::Strength),
+        spent: draft.spent(),
+        error: draft.validate().err().map(|e| e.message_ru()),
+    })
+}
+
+/// Состояние разрешения на чтение ввода.
+#[tauri::command]
+fn input_permission() -> &'static str {
+    permission_label(shlick_input::permission())
+}
+
+/// Показать системное окно с просьбой о разрешении.
+#[tauri::command]
+fn request_input_permission() {
+    shlick_input::request_permission()
+}
+
+/// Запустить перехват ввода и прокачку.
+#[tauri::command]
+fn start_input(state: tauri::State<'_, Session>) -> Result<(), String> {
+    state.start()
+}
+
+/// Текущие показатели — интерфейс опрашивает их раз в секунду.
+#[tauri::command]
+fn snapshot(state: tauri::State<'_, Session>) -> Snapshot {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn is_running(state: tauri::State<'_, Session>) -> bool {
+    state.is_running()
+}
+
+/// Все персонажи, включая архивных.
+#[tauri::command]
+fn characters(state: tauri::State<'_, Session>) -> Result<Vec<CharacterView>, String> {
+    state.characters()
+}
+
+/// Создать героя. Класс после этого не сменить — только завести нового.
+#[tauri::command]
+fn create_character(
+    state: tauri::State<'_, Session>,
+    name: String,
+    class_id: String,
+    intellect: u8,
+    agility: u8,
+    strength: u8,
+) -> Result<i64, String> {
+    let class = class_by_id(&class_id).ok_or_else(|| format!("неизвестный класс: {class_id}"))?;
+    let draft = CharacterDraft {
+        name,
+        class,
+        spent_intellect: intellect,
+        spent_agility: agility,
+        spent_strength: strength,
+    };
+    state.create_character(&draft)
+}
+
+/// Переключиться на другого героя. Прежний замирает, прогресс сохраняется.
+#[tauri::command]
+fn switch_character(state: tauri::State<'_, Session>, id: i64) -> Result<(), String> {
+    state.switch_character(id)
+}
+
+#[tauri::command]
+fn archive_character(state: tauri::State<'_, Session>, id: i64) -> Result<(), String> {
+    state.archive_character(id)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            app.manage(Session::open(&dir.join("shlick.db"))?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            classes,
+            creation_points,
+            preview_draft,
+            input_permission,
+            request_input_permission,
+            start_input,
+            snapshot,
+            is_running,
+            characters,
+            create_character,
+            switch_character,
+            archive_character
+        ])
+        .run(tauri::generate_context!())
+        .expect("не удалось запустить приложение");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn идентификаторы_классов_взаимно_однозначны() {
+        for class in Class::ALL {
+            assert_eq!(class_by_id(class_id(class)), Some(class));
+        }
+        assert_eq!(class_by_id("нет такого"), None);
+    }
+
+    #[test]
+    fn карточки_классов_отдают_все_пять() {
+        let cards = classes();
+        assert_eq!(cards.len(), Class::ALL.len());
+        assert!(cards.iter().all(|c| !c.primary.is_empty()));
+    }
+}

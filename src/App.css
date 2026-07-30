@@ -1,0 +1,298 @@
+/* Временное оформление.
+   Настоящий пиксельный стиль — этап 6, здесь только палитра из
+   «Визуальный стиль.md», чтобы уже сейчас было не больно смотреть. */
+
+:root {
+  --ink: #2b2136;
+  --ink-soft: #4a3b52;
+  --parchment: #f4e4c1;
+  --parchment-dim: #e0c9a0;
+  --paper: #fff8e8;
+  --wood: #8b5e3c;
+  --wood-dark: #5e3a24;
+  --gold: #e8b64c;
+  --gold-dark: #b8842c;
+  --blue: #5a8fc4;
+  --green: #6a9a4a;
+  --red: #c05a4a;
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--parchment);
+  color: var(--ink);
+  font: 14px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+}
+
+.panel {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  background: var(--paper);
+  border: 3px solid var(--wood-dark);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  color: var(--wood-dark);
+}
+
+h2 {
+  margin: 20px 0 8px;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--wood);
+}
+
+p {
+  margin: 0 0 12px;
+}
+
+.muted {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.error {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.privacy {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 8px 0 16px;
+}
+
+.privacy > div {
+  padding: 12px 14px;
+  background: var(--parchment);
+  border: 1px solid var(--parchment-dim);
+}
+
+.privacy h2 {
+  margin-top: 0;
+}
+
+.privacy ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.privacy li {
+  margin-bottom: 4px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+button {
+  padding: 9px 16px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--wood-dark);
+  background: var(--gold);
+  border: 2px solid var(--wood-dark);
+  border-bottom-width: 4px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+button:active {
+  border-bottom-width: 2px;
+  transform: translateY(2px);
+}
+
+button.secondary {
+  background: var(--parchment-dim);
+}
+
+.xpbar {
+  height: 14px;
+  background: var(--parchment-dim);
+  border: 2px solid var(--wood-dark);
+  margin-bottom: 8px;
+}
+
+.xpbar > div {
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.3s steps(8);
+}
+
+.stat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.stat-name {
+  width: 34px;
+  font-weight: 700;
+  color: var(--wood);
+}
+
+.stat-value {
+  width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cells {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.cells i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--ink-soft);
+}
+
+.cells i.on {
+  background: var(--blue);
+}
+
+.cells i.off {
+  background: var(--parchment-dim);
+  border-color: var(--parchment-dim);
+}
+
+.counts {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.counts .rejected {
+  color: var(--red);
+}
+
+.log {
+  margin: 0;
+  padding-left: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.log li {
+  margin-bottom: 3px;
+  color: var(--ink-soft);
+}
+
+/* --- экран создания героя --- */
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.field > span {
+  width: 46px;
+  font-weight: 700;
+  color: var(--wood);
+}
+
+.field input {
+  flex: 1;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--wood-dark);
+  border-radius: 2px;
+}
+
+.classes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.class-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 400;
+  background: var(--parchment);
+  border: 2px solid var(--parchment-dim);
+  border-bottom-width: 2px;
+  cursor: pointer;
+}
+
+.class-card.chosen {
+  background: var(--gold);
+  border-color: var(--wood-dark);
+}
+
+.class-card b {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.class-card .base {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--wood-dark);
+}
+
+.class-card .muted {
+  font-size: 12px;
+}
+
+button.tiny {
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  border-bottom-width: 3px;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.spent {
+  width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+  font-weight: 700;
+}
+
+.warning {
+  margin: 16px 0 12px;
+  padding: 10px 12px;
+  background: var(--parchment);
+  border-left: 4px solid var(--red);
+}
+
+.confirm-text {
+  flex: 1;
+  min-width: 240px;
+  align-self: center;
+  color: var(--red);
+}

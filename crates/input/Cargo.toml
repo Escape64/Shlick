@@ -1,0 +1,13 @@
+[package]
+name = "shlick-input"
+description = "Перехват глобального ввода. Наружу выдаёт только тип действия и время."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+shlick-core = { path = "../core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+core-foundation = "0.10"

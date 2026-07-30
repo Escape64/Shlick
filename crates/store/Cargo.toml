@@ -1,0 +1,12 @@
+[package]
+name = "shlick-store"
+description = "Локальное хранилище: персонажи, агрегаты активности, дневник"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+shlick-core = { path = "../core" }
+# bundled: SQLite собирается вместе с нами. Иначе на трёх платформах пришлось
+# бы полагаться на системную библиотеку разных версий.
+rusqlite = { version = "0.37", features = ["bundled"] }
