@@ -1,0 +1,132 @@
+# Сборка дистрибутива и выкладка в раздел «Releases».
+#
+# Запускается по метке вида `v0.2.0`. Метка обязана совпадать с версией в
+# `tauri.conf.json` — иначе люди скачают файл с одной цифрой на этикетке и
+# другой внутри, и разбираться в этом потом будет некому.
+#
+# Пока собирается только macOS: под Windows и Linux перехват ввода не написан,
+# там честные заглушки. Выкладывать сборку, которая на первом же экране
+# говорит «не умею», хуже, чем не выкладывать ничего.
+
+name: Выпуск
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    env:
+      # Обращаться к секретам прямо в условии шага ненадёжно, поэтому один раз
+      # сводим их к простым признакам.
+      HAS_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Сверить метку с версией
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF#refs/tags/v}"
+          conf=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          if [ "$tag" != "$conf" ]; then
+            echo "Метка v$tag не совпадает с версией $conf в tauri.conf.json" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Поставить цели сборки
+        # Универсальный образ: иначе на компьютерах с процессором Intel
+        # программа просто не запустится.
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Кеш сборки
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ runner.os }}-
+
+      - name: Зависимости
+        run: npm ci
+
+      - name: Убрать подпись для разработки, если нет боевого сертификата
+        # В конфигурации прописан самоподписанный `Shlick Dev` — он нужен на
+        # машине разработчика, чтобы разрешение на доступ к вводу не слетало
+        # при каждой пересборке. На чужой машине его нет, и сборка упала бы.
+        if: env.HAS_CERT != 'true'
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("src-tauri/tauri.conf.json")
+          d = json.loads(p.read_text())
+          d["bundle"].get("macOS", {}).pop("signingIdentity", None)
+          p.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+          print("собираем без подписи")
+          PY
+
+      - name: Собрать
+        env:
+          # Подпись и нотаризация включаются сами, если заданы эти секреты.
+          # Без них получится рабочая, но неподписанная сборка.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
+
+      - name: Найти собранный образ
+        id: dmg
+        run: echo "path=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Выложить
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          notes=$(mktemp)
+          {
+            echo "## Установка"
+            echo
+            echo "Скачайте образ, откройте и перетащите Shlick в «Программы»."
+            echo
+            if [ "$HAS_NOTARY" != "true" ]; then
+              echo "> [!warning]"
+              echo "> Сборка **не заверена у Apple**. При первом запуске система скажет,"
+              echo "> что разработчик неизвестен: откройте программу через правую кнопку →"
+              echo "> «Открыть» и подтвердите."
+              echo
+            fi
+            echo "## Доступ к вводу"
+            echo
+            echo "Программе нужно разрешение «Универсальный доступ» — иначе персонаж"
+            echo "не будет качаться. Она попросит его при первом запуске и объяснит,"
+            echo "что именно собирает: только тип действия и время, без содержимого"
+            echo "ввода. Подробности — в README."
+          } > "$notes"
+          gh release create "${GITHUB_REF#refs/tags/}" \
+            --title "${GITHUB_REF#refs/tags/}" \
+            --notes-file "$notes" \
+            "${{ steps.dmg.outputs.path }}"
+
+      - name: Сохранить сборку как artefact
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shlick-macos
+          path: ${{ steps.dmg.outputs.path }}
