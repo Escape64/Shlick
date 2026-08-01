@@ -1,12 +1,12 @@
-# Сборка дистрибутива и выкладка в раздел «Releases».
+# Сборка дистрибутивов и выкладка в раздел «Releases».
 #
 # Запускается по метке вида `v0.2.0`. Метка обязана совпадать с версией в
 # `tauri.conf.json` — иначе люди скачают файл с одной цифрой на этикетке и
 # другой внутри, и разбираться в этом потом будет некому.
 #
-# Пока собирается только macOS: под Windows и Linux перехват ввода не написан,
-# там честные заглушки. Выкладывать сборку, которая на первом же экране
-# говорит «не умею», хуже, чем не выкладывать ничего.
+# Собирается на всех трёх системах. Сборка и выкладка разведены по разным
+# заданиям: иначе три параллельных задания принялись бы создавать один и тот же
+# выпуск и подрались бы за него.
 
 name: Выпуск
 
@@ -19,19 +19,34 @@ permissions:
   contents: write
 
 jobs:
-  macos:
-    name: macOS
-    runs-on: macos-latest
+  build:
+    name: Сборка · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            # Универсальный образ: иначе на компьютерах с процессором Intel
+            # программа просто не запустится.
+            args: --target universal-apple-darwin --bundles dmg
+            out: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            args: --bundles nsis
+            out: target/release/bundle/nsis/*.exe
+          - os: ubuntu-latest
+            args: --bundles deb,rpm
+            out: |
+              target/release/bundle/deb/*.deb
+              target/release/bundle/rpm/*.rpm
     env:
-      # Обращаться к секретам прямо в условии шага ненадёжно, поэтому один раз
-      # сводим их к простым признакам.
       HAS_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
-      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Сверить метку с версией
         if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
         run: |
           tag="${GITHUB_REF#refs/tags/v}"
           conf=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
@@ -40,14 +55,20 @@ jobs:
             exit 1
           fi
 
+      - name: Системные библиотеки
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf libudev-dev rpm
+
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
       - name: Поставить цели сборки
-        # Универсальный образ: иначе на компьютерах с процессором Intel
-        # программа просто не запустится.
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Кеш сборки
@@ -67,7 +88,7 @@ jobs:
         # В конфигурации прописан самоподписанный `Shlick Dev` — он нужен на
         # машине разработчика, чтобы разрешение на доступ к вводу не слетало
         # при каждой пересборке. На чужой машине его нет, и сборка упала бы.
-        if: env.HAS_CERT != 'true'
+        if: runner.os == 'macOS' && env.HAS_CERT != 'true'
         run: |
           python3 - <<'PY'
           import json, pathlib
@@ -88,14 +109,27 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
+        run: npm run tauri build -- ${{ matrix.args }}
 
-      - name: Найти собранный образ
-        id: dmg
-        run: echo "path=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shlick-${{ runner.os }}
+          path: ${{ matrix.out }}
+          if-no-files-found: error
 
-      - name: Выложить
-        if: startsWith(github.ref, 'refs/tags/')
+  publish:
+    name: Выложить
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: сборки
+
+      - name: Создать выпуск
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -103,30 +137,36 @@ jobs:
           {
             echo "## Установка"
             echo
-            echo "Скачайте образ, откройте и перетащите Shlick в «Программы»."
+            echo "- **macOS** — образ \`.dmg\`: откройте и перетащите Shlick в «Программы»."
+            echo "- **Windows** — установщик \`.exe\`."
+            echo "- **Linux** — пакет \`.deb\` или \`.rpm\`."
+            echo
+            echo "## Доступ к вводу"
+            echo
+            echo "Программе нужен доступ к клавиатуре и мыши — иначе персонаж не будет"
+            echo "качаться. Собирается при этом только **тип действия и время**:"
+            echo "ни набранного текста, ни кодов клавиш, ни названий программ."
+            echo "В сеть не уходит ничего. Подробности — в README."
+            echo
+            echo "- **macOS**: попросит разрешение «Универсальный доступ» при первом запуске."
+            echo "- **Windows**: разрешения не нужно. Антивирус может насторожиться —"
+            echo "  такие перехватчики любят и вредоносные программы."
+            echo "- **Linux**: пакет сам кладёт правило доступа к устройствам ввода,"
+            echo "  делать ничего не нужно."
             echo
             if [ "$HAS_NOTARY" != "true" ]; then
               echo "> [!warning]"
-              echo "> Сборка **не заверена у Apple**. При первом запуске система скажет,"
-              echo "> что разработчик неизвестен: откройте программу через правую кнопку →"
-              echo "> «Открыть» и подтвердите."
+              echo "> Сборка для macOS **не заверена у Apple**. При первом запуске система"
+              echo "> скажет, что разработчик неизвестен: откройте программу через правую"
+              echo "> кнопку → «Открыть» и подтвердите."
               echo
             fi
-            echo "## Доступ к вводу"
-            echo
-            echo "Программе нужно разрешение «Универсальный доступ» — иначе персонаж"
-            echo "не будет качаться. Она попросит его при первом запуске и объяснит,"
-            echo "что именно собирает: только тип действия и время, без содержимого"
-            echo "ввода. Подробности — в README."
+            echo "> [!note]"
+            echo "> Перехват ввода под Windows и Linux написан, но **на живых машинах не"
+            echo "> проверялся** — только сборкой и тестами. Если что-то ведёт себя не так,"
+            echo "> заведите issue: это первый выпуск для этих систем."
           } > "$notes"
           gh release create "${GITHUB_REF#refs/tags/}" \
             --title "${GITHUB_REF#refs/tags/}" \
             --notes-file "$notes" \
-            "${{ steps.dmg.outputs.path }}"
-
-      - name: Сохранить сборку как artefact
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: shlick-macos
-          path: ${{ steps.dmg.outputs.path }}
+            $(find сборки -type f | tr '\n' ' ')
