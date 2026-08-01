@@ -8,7 +8,7 @@
 use shlick_core::{
     activity::{resolve_tick, TICK_MS},
     class::CharacterDraft,
-    journey, progress_within_level,
+    journey, progress_within_level, route,
     stats::Stat,
     Action, ActivityPool, Class, Rng,
 };
@@ -112,6 +112,17 @@ pub struct JournalEntry {
     pub text: String,
 }
 
+/// Точка пройденного пути для карты.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RoutePointView {
+    pub at: i64,
+    pub x: f64,
+    pub y: f64,
+    pub steps: u64,
+    /// Что случилось на привале здесь. Пусто — привал прошёл тихо.
+    pub note: Option<String>,
+}
+
 /// Чем закончилось событие.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct OutcomeView {
@@ -125,6 +136,9 @@ pub struct OutcomeView {
 }
 
 pub struct Session {
+    /// Нужен, чтобы обновлять подсказку в трее из фонового потока: окно может
+    /// быть закрыто, а игра при этом идёт.
+    app: Arc<Mutex<Option<tauri::AppHandle>>>,
     store: Arc<Mutex<Store>>,
     pool: Arc<Mutex<ActivityPool>>,
     counters: Arc<Mutex<Counters>>,
@@ -150,6 +164,7 @@ impl Session {
             .prune_activity(KEEP_ACTIVITY_DAYS)
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            app: Arc::new(Mutex::new(None)),
             store: Arc::new(Mutex::new(store)),
             pool: Arc::new(Mutex::new(ActivityPool::new())),
             counters: Arc::new(Mutex::new(Counters::default())),
@@ -159,6 +174,19 @@ impl Session {
             capture: Mutex::new(None),
             ticking: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Запомнить приложение, чтобы обновлять трей из фонового потока.
+    pub fn attach(&self, app: tauri::AppHandle) {
+        if let Ok(mut slot) = self.app.lock() {
+            *slot = Some(app);
+        }
+        self.refresh_tray();
+    }
+
+    /// Обновить подсказку в трее по текущему состоянию.
+    pub fn refresh_tray(&self) {
+        update_tray(&self.app, &self.store);
     }
 
     /// Игрок открыл окно.
@@ -201,6 +229,9 @@ impl Session {
             store
                 .set_pending_choice(character.id, event.id)
                 .map_err(|e| e.to_string())?;
+            drop(store);
+            drop(rng);
+            self.refresh_tray();
         }
         Ok(())
     }
@@ -255,6 +286,8 @@ impl Session {
         store
             .clear_pending_choice(character.id)
             .map_err(|e| e.to_string())?;
+        drop(store);
+        self.refresh_tray();
 
         Ok(OutcomeView {
             prompt: outcome.prompt,
@@ -265,6 +298,43 @@ impl Session {
             success: outcome.check.success,
             xp: outcome.xp,
         })
+    }
+
+    /// Выгрузить накопленное в указанный файл и вернуть путь к нему.
+    pub fn export(&self, path: &Path) -> Result<String, String> {
+        let json = self.with_store(|s| s.export_json())?;
+        std::fs::write(path, json).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// Стереть всё накопленное.
+    pub fn wipe(&self) -> Result<(), String> {
+        self.with_store(|s| s.wipe())?;
+        self.reset_counters();
+        if let Ok(mut p) = self.pool.lock() {
+            p.close_tick();
+        }
+        self.refresh_tray();
+        Ok(())
+    }
+
+    /// Пройденный путь активного героя.
+    pub fn route(&self) -> Result<Vec<RoutePointView>, String> {
+        let store = self.store.lock().map_err(|_| "хранилище занято")?;
+        let Some(character) = store.active_character().map_err(|e| e.to_string())? else {
+            return Ok(Vec::new());
+        };
+        let points = store.route(character.id).map_err(|e| e.to_string())?;
+        Ok(points
+            .into_iter()
+            .map(|p| RoutePointView {
+                at: p.at,
+                x: p.point.x,
+                y: p.point.y,
+                steps: p.steps,
+                note: p.note,
+            })
+            .collect())
     }
 
     pub fn journal(&self, limit: u32) -> Result<Vec<JournalEntry>, String> {
@@ -399,6 +469,7 @@ impl Session {
         let counters = Arc::clone(&self.counters);
         let rng = Arc::clone(&self.rng);
         let ticking = Arc::clone(&self.ticking);
+        let app = Arc::clone(&self.app);
 
         std::thread::Builder::new()
             .name("shlick-tick".into())
@@ -426,6 +497,7 @@ impl Session {
                     }
 
                     tick_once(&pool, &store, &counters, &rng, &mut journey);
+                    update_tray(&app, &store);
                 }
             })
             .expect("не удалось запустить поток прокачки");
@@ -452,6 +524,29 @@ struct JourneyState {
 /// Отрезок пути закрывается, и на привале может случиться своё событие: одно
 /// за привал, и не обязательно. Участия игрока оно не требует — человек как
 /// раз отошёл от компьютера, спрашивать его некому и незачем.
+/// Обновить подсказку в трее.
+///
+/// Это единственный способ, которым программа сообщает о себе: уведомлений мы
+/// не шлём принципиально, но «герой ждёт решения» человек должен как-то
+/// замечать. Вызывается и из фонового потока — окно может быть закрыто, а
+/// игра при этом идёт.
+fn update_tray(app: &Mutex<Option<tauri::AppHandle>>, store: &Mutex<Store>) {
+    let Ok(slot) = app.lock() else { return };
+    let Some(app) = slot.as_ref() else { return };
+    let Ok(store) = store.lock() else { return };
+    let Ok(Some(character)) = store.active_character() else {
+        return;
+    };
+    let has_choice = store
+        .pending_choice(character.id)
+        .map(|p| p.is_some())
+        .unwrap_or(false);
+    let text = crate::tray::tooltip(has_choice, character.level(), &character.name);
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
 fn close_segment(store: &Mutex<Store>, rng: &Mutex<Rng>, journey: &mut JourneyState) {
     let steps = std::mem::take(&mut journey.segment_steps);
     journey.idle_ticks = 0;
@@ -472,16 +567,27 @@ fn close_segment(store: &Mutex<Store>, rng: &Mutex<Rng>, journey: &mut JourneySt
     );
 
     let Ok(mut rng) = rng.lock() else { return };
+    let mut note = None;
     if journey::rest_event_happens(&mut rng, character.rests_seen) {
         let event = journey::pick_rest(&mut rng);
         let outcome = journey::resolve_rest(&mut rng, event, character.stats);
-        let _ = store.add_journal(
-            character.id,
-            "rest",
-            &format!("{} {}", outcome.prompt, outcome.text),
-        );
+        let text = format!("{} {}", outcome.prompt, outcome.text);
+        let _ = store.add_journal(character.id, "rest", &text);
         let _ = store.add_xp(character.id, outcome.xp);
+        note = Some(text);
     }
+
+    // Привал закрывает отрезок пути — значит на карте появляется новая точка.
+    let previous: Vec<_> = store
+        .route(character.id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.point)
+        .collect();
+    let from = previous.last().copied().unwrap_or(route::Waypoint::ORIGIN);
+    let (next, _) = route::next_waypoint(from, route::heading_of(&previous), steps, &mut rng);
+    let _ = store.add_waypoint(character.id, next, steps, note.as_deref());
+
     let _ = store.count_rest(character.id);
 }
 

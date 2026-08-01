@@ -12,6 +12,7 @@ pub mod input;
 pub mod journey;
 pub mod progress;
 pub mod rng;
+pub mod route;
 pub mod stats;
 
 pub use activity::{ActivityPool, TickOutcome, TickSummary};
@@ -21,4 +22,5 @@ pub use input::{Action, ActionKind};
 pub use journey::{ChoiceEvent, EventOutcome, MinorEvent};
 pub use progress::{level_for_total_xp, progress_within_level, total_xp_for_level, xp_to_next};
 pub use rng::Rng;
+pub use route::Waypoint;
 pub use stats::{Stat, Stats};

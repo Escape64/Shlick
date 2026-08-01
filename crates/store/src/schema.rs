@@ -109,6 +109,24 @@ const MIGRATIONS: &[&str] = &[
     -- Счётчик прокруток в журнале активности.
     ALTER TABLE activity ADD COLUMN scrolls INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 6: маршрут
+    r#"
+    -- Точки пути. Каждая — закрытый привалом отрезок работы.
+    --
+    -- Храним готовую геометрию, а не пересчитываем её на лету: карта это
+    -- дневник, и он не должен меняться от того, что мы подкрутили генератор.
+    CREATE TABLE route (
+        id           INTEGER PRIMARY KEY,
+        character_id INTEGER NOT NULL REFERENCES characters(id),
+        at           INTEGER NOT NULL,
+        x            REAL    NOT NULL,
+        y            REAL    NOT NULL,
+        steps        INTEGER NOT NULL,
+        -- Что случилось на привале в этой точке. Пусто — привал прошёл тихо.
+        note         TEXT
+    );
+    CREATE INDEX route_by_character ON route (character_id, at);
+    "#,
 ];
 
 pub fn current_version(conn: &Connection) -> Result<u32> {

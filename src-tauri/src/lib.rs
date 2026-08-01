@@ -4,10 +4,12 @@
 //! операционной системой и хранилищем.
 
 mod session;
+mod tray;
 
 use serde::Serialize;
 use session::{
-    permission_label, CharacterView, ChoiceView, JournalEntry, OutcomeView, Session, Snapshot,
+    permission_label, CharacterView, ChoiceView, JournalEntry, OutcomeView, RoutePointView,
+    Session, Snapshot,
 };
 use shlick_core::{
     class::{CharacterDraft, Class, CREATION_POINTS},
@@ -202,6 +204,56 @@ fn archive_character(state: tauri::State<'_, Session>, id: i64) -> Result<(), St
     state.archive_character(id)
 }
 
+/// Пройденный путь активного героя — для карты.
+#[tauri::command]
+fn route(state: tauri::State<'_, Session>) -> Result<Vec<RoutePointView>, String> {
+    state.route()
+}
+
+/// Выгрузить накопленное в файл, выбранный человеком.
+///
+/// Путь спрашивает интерфейс: складывать выгрузку в служебную папку рядом
+/// с базой бессмысленно — она скрыта, и файл там никто не найдёт.
+#[tauri::command]
+fn export_data(state: tauri::State<'_, Session>, path: String) -> Result<String, String> {
+    state.export(std::path::Path::new(&path))
+}
+
+/// Стереть всё накопленное. Обратного хода нет — интерфейс обязан спросить.
+#[tauri::command]
+fn wipe_data(state: tauri::State<'_, Session>) -> Result<(), String> {
+    state.wipe()
+}
+
+/// Показать выгрузку в проводнике.
+#[tauri::command]
+fn reveal(path: String) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(std::path::PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+/// Включён ли запуск при входе в систему.
+#[tauri::command]
+fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Переключить запуск при входе в систему.
+///
+/// По умолчанию выключен и включается только руками: программа читает ввод,
+/// и прописываться в автозапуск без спроса ей не пристало.
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    if on {
+        launcher.enable().map_err(|e| e.to_string())
+    } else {
+        launcher.disable().map_err(|e| e.to_string())
+    }
+}
+
 /// Игрок открыл окно.
 ///
 /// Единственный момент, когда может появиться событие с выбором. В фоне
@@ -233,12 +285,26 @@ fn journal(state: tauri::State<'_, Session>, limit: u32) -> Result<Vec<JournalEn
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Session::open(&dir.join("shlick.db"))?);
+            tray::setup(app.handle())?;
+            app.state::<Session>().attach(app.handle().clone());
+
+            // На macOS программа живёт в строке меню, а не в доке: она фоновая
+            // и не должна занимать место среди рабочих окон.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             Ok(())
         })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             classes,
             creation_points,
@@ -255,7 +321,13 @@ pub fn run() {
             on_open,
             pending_choice,
             answer_choice,
-            journal
+            journal,
+            route,
+            export_data,
+            wipe_data,
+            reveal,
+            autostart_enabled,
+            set_autostart
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить приложение");

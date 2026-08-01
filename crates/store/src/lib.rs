@@ -20,7 +20,7 @@
 mod schema;
 
 use rusqlite::{params, Connection, OptionalExtension};
-use shlick_core::{class::CharacterDraft, level_for_total_xp, Class, Rng, Stats};
+use shlick_core::{class::CharacterDraft, level_for_total_xp, Class, Rng, Stats, Waypoint};
 use std::path::Path;
 
 pub use schema::latest_version;
@@ -82,6 +82,16 @@ impl Character {
     }
 }
 
+/// Точка пройденного пути.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoutePoint {
+    pub at: i64,
+    pub point: Waypoint,
+    pub steps: u64,
+    /// Что случилось на привале здесь. Пусто — привал прошёл тихо.
+    pub note: Option<String>,
+}
+
 /// Итог интервала в том виде, в каком он ложится в журнал.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivityRecord {
@@ -135,6 +145,44 @@ fn class_from_key(key: &str) -> Result<Class> {
         .ok_or_else(|| Error::UnknownClass(key.to_string()))
 }
 
+/// Экранирование строки для JSON. Своё, чтобы не тянуть зависимость ради
+/// одной выгрузки: имена героев и тексты дневника задаём мы сами, но имя
+/// вводит человек, и кавычка в нём не должна ломать файл.
+fn quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Зерно для идентификатора игрока.
+///
+/// Одних часов мало: миллисекунда — слишком грубая единица, две установки
+/// вполне могут начаться в одну и ту же. Подмешиваем наносекунды, номер
+/// процесса и счётчик вызовов, чтобы совпадение стало невозможным.
+fn unique_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    nanos ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((std::process::id() as u64) << 32)
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -174,7 +222,7 @@ impl Store {
         {
             return Ok(id);
         }
-        let mut rng = Rng::from_seed(now_ms() as u64 ^ 0x9E37_79B9_7F4A_7C15);
+        let mut rng = Rng::from_seed(unique_seed());
         let id: String = (0..4)
             .map(|_| format!("{:08x}", rng.next_u64() as u32))
             .collect();
@@ -485,6 +533,125 @@ impl Store {
         Ok(self
             .conn
             .execute("DELETE FROM activity WHERE at < ?1", params![cutoff])?)
+    }
+
+    /// Выгрузить всё накопленное в читаемый вид.
+    ///
+    /// Программа читает весь ввод пользователя, поэтому он вправе посмотреть,
+    /// что именно у неё накопилось. Ничего скрытого здесь нет и быть не может:
+    /// в базе лежат только счётчики за интервалы и тексты дневника.
+    /// Добавить точку маршрута.
+    pub fn add_waypoint(
+        &self,
+        character_id: i64,
+        point: Waypoint,
+        steps: u64,
+        note: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO route (character_id, at, x, y, steps, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![character_id, now_ms(), point.x, point.y, steps as i64, note],
+        )?;
+        Ok(())
+    }
+
+    /// Весь пройденный путь по порядку.
+    pub fn route(&self, character_id: i64) -> Result<Vec<RoutePoint>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at, x, y, steps, note FROM route
+             WHERE character_id = ?1 ORDER BY at, id",
+        )?;
+        let rows = stmt.query_map(params![character_id], |r| {
+            Ok(RoutePoint {
+                at: r.get(0)?,
+                point: Waypoint {
+                    x: r.get(1)?,
+                    y: r.get(2)?,
+                },
+                steps: r.get::<_, i64>(3)? as u64,
+                note: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn export_json(&self) -> Result<String> {
+        let mut out = String::from("{\n  \"персонажи\": [\n");
+        let characters = self.characters()?;
+        for (i, c) in characters.iter().enumerate() {
+            out.push_str(&format!(
+                "    {{\"имя\": {}, \"класс\": \"{}\", \"уровень\": {}, \"опыт\": {}, \"шагов\": {}, \"в архиве\": {}}}{}\n",
+                quote(&c.name),
+                c.class.name_ru(),
+                c.level(),
+                c.total_xp,
+                c.steps,
+                c.archived,
+                if i + 1 < characters.len() { "," } else { "" }
+            ));
+        }
+        out.push_str("  ],\n  \"дневник\": [\n");
+
+        let mut stmt = self
+            .conn
+            .prepare("SELECT at, kind, text FROM journal ORDER BY at")?;
+        let rows: Vec<(i64, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (i, (at, kind, text)) in rows.iter().enumerate() {
+            out.push_str(&format!(
+                "    {{\"когда\": {at}, \"вид\": \"{kind}\", \"текст\": {}}}{}\n",
+                quote(text),
+                if i + 1 < rows.len() { "," } else { "" }
+            ));
+        }
+        out.push_str("  ],\n  \"активность\": [\n");
+
+        let mut stmt = self
+            .conn
+            .prepare("SELECT at, keys, clicks, drags, scrolls, xp FROM activity ORDER BY at")?;
+        let acts: Vec<(i64, i64, i64, i64, i64, i64)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (i, (at, k, c, d, s, xp)) in acts.iter().enumerate() {
+            out.push_str(&format!(
+                "    {{\"когда\": {at}, \"клавиш\": {k}, \"кликов\": {c}, \"драгов\": {d}, \"прокруток\": {s}, \"опыт\": {xp}}}{}\n",
+                if i + 1 < acts.len() { "," } else { "" }
+            ));
+        }
+        out.push_str("  ]\n}\n");
+        Ok(out)
+    }
+
+    /// Стереть всё начисто.
+    ///
+    /// Схему оставляем: чинить её незачем, а вот данные пользователь вправе
+    /// удалить целиком, включая идентификатор игрока.
+    pub fn wipe(&self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for table in [
+            "route",
+            "pending_choice",
+            "activity",
+            "journal",
+            "active_character",
+            "characters",
+            "player",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn activity_count(&self, character_id: i64) -> Result<u64> {

@@ -4,6 +4,8 @@ import CreateCharacter from "./CreateCharacter";
 import { Journal, PendingChoice } from "./Journey";
 import Hero from "./Hero";
 import Heroes, { lookOf, type CharacterView } from "./Heroes";
+import Settings from "./Settings";
+import Map from "./Map";
 import "./App.css";
 
 
@@ -109,11 +111,15 @@ function Live({
   hero,
   journalKey,
   onHeroes,
+  onSettings,
+  onMap,
 }: {
   snap: Snapshot;
   hero: CharacterView;
   journalKey: number;
   onHeroes: () => void;
+  onSettings: () => void;
+  onMap: () => void;
 }) {
   return (
     <div className="panel">
@@ -124,8 +130,14 @@ function Live({
         <h1>
           {hero.name} · {hero.class_name} · уровень {hero.level}
         </h1>
-        <button className="secondary heroes-link" onClick={onHeroes}>
+        <button className="secondary heroes-link" onClick={onMap}>
+          Карта
+        </button>
+        <button className="secondary" onClick={onHeroes}>
           Герои
+        </button>
+        <button className="secondary" onClick={onSettings}>
+          Настройки
         </button>
       </div>
       <div className="xpbar">
@@ -177,7 +189,9 @@ export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [journalKey, setJournalKey] = useState(0);
-  const [screen, setScreen] = useState<"game" | "heroes" | "create">("game");
+  const [screen, setScreen] = useState<
+    "game" | "heroes" | "create" | "settings" | "map"
+  >("game");
   const [error, setError] = useState<string | null>(null);
 
   async function refreshPermission() {
@@ -200,6 +214,7 @@ export default function App() {
   useEffect(() => {
     if (permission !== "granted") return;
     const poll = async () => setSnap(await invoke<Snapshot>("snapshot"));
+
     // Открытие окна — единственный момент, когда может появиться событие
     // с выбором. В фоне программа молчит.
     (async () => {
@@ -207,8 +222,34 @@ export default function App() {
       setChoice(await invoke<Choice | null>("pending_choice"));
       await poll();
     })();
-    const id = setInterval(poll, 1000);
-    return () => clearInterval(id);
+
+    // Опрашиваем состояние только пока окно на виду. Игра идёт в фоне сама,
+    // а обновлять картинку, которую никто не смотрит, — впустую жечь батарею.
+    let id: number | undefined;
+    const start = () => {
+      if (id === undefined) id = window.setInterval(poll, 1000);
+    };
+    const stop = () => {
+      if (id !== undefined) {
+        clearInterval(id);
+        id = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        poll();
+        start();
+      }
+    };
+
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [permission]);
 
   if (permission === null) return <div className="panel">Проверяю доступ…</div>;
@@ -240,6 +281,21 @@ export default function App() {
           await refresh();
         }}
         onCancel={snap.character ? () => setScreen("heroes") : undefined}
+      />
+    );
+  }
+
+  if (screen === "map") {
+    return <Map onBack={() => setScreen("game")} />;
+  }
+
+  if (screen === "settings") {
+    return (
+      <Settings
+        onBack={async () => {
+          setScreen("game");
+          await refresh();
+        }}
       />
     );
   }
@@ -276,6 +332,8 @@ export default function App() {
         hero={snap.character}
         journalKey={journalKey}
         onHeroes={() => setScreen("heroes")}
+        onSettings={() => setScreen("settings")}
+        onMap={() => setScreen("map")}
       />
     </>
   );

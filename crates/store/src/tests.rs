@@ -1,5 +1,6 @@
 use super::*;
 use shlick_core::class::CharacterDraft;
+use shlick_core::Waypoint;
 
 fn draft(name: &str, class: Class) -> CharacterDraft {
     let mut d = CharacterDraft::new(name, class);
@@ -438,4 +439,139 @@ fn возвращение_к_архивному_герою_достаёт_его
     assert_eq!(s.active_character().unwrap().unwrap().id, a);
     // Второй при этом в архив не уехал: он просто перестал быть активным.
     assert!(!s.character(b).unwrap().archived);
+}
+
+#[test]
+fn выгрузка_содержит_героев_и_дневник() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
+    s.add_journal(id, "start", "Вышел в путь").unwrap();
+    s.record_activity(
+        id,
+        ActivityRecord {
+            keys: 12,
+            scrolls: 3,
+            xp: 7,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let json = s.export_json().unwrap();
+    assert!(json.contains("Артём"));
+    assert!(json.contains("волшебник"));
+    assert!(json.contains("Вышел в путь"));
+    assert!(json.contains("\"прокруток\": 3"));
+}
+
+#[test]
+fn выгрузка_переживает_кавычки_в_имени() {
+    // Имя вводит человек, и кавычка не должна ломать файл.
+    let s = store();
+    let mut d = CharacterDraft::new("Он \"Тихий\"", Class::Rogue);
+    d.spent_agility = 3;
+    s.create_character(&d).unwrap();
+
+    let json = s.export_json().unwrap();
+    assert!(
+        json.contains(r#"\"Тихий\""#),
+        "кавычки должны быть экранированы"
+    );
+}
+
+#[test]
+fn удаление_стирает_всё_включая_игрока() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Wizard)).unwrap();
+    s.add_journal(id, "start", "Вышел в путь").unwrap();
+    s.record_activity(
+        id,
+        ActivityRecord {
+            xp: 5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    s.set_pending_choice(id, "river").unwrap();
+    let before = s.player_id().unwrap();
+
+    s.wipe().unwrap();
+
+    assert!(s.characters().unwrap().is_empty());
+    assert!(s.active_character().unwrap().is_none());
+    assert_eq!(s.schema_version().unwrap(), latest_version(), "схема цела");
+
+    // Идентификатор игрока тоже стёрт: заводится новый.
+    let after = s.player_id().unwrap();
+    assert_ne!(before, after);
+}
+
+#[test]
+fn после_удаления_можно_начать_заново() {
+    let s = store();
+    s.create_character(&draft("Первый", Class::Wizard)).unwrap();
+    s.wipe().unwrap();
+
+    let id = s.create_character(&draft("Новый", Class::Monk)).unwrap();
+    assert_eq!(s.active_character().unwrap().unwrap().id, id);
+    assert_eq!(s.character(id).unwrap().name, "Новый");
+}
+
+#[test]
+fn маршрут_сохраняется_по_порядку() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Monk)).unwrap();
+    for i in 0..3 {
+        s.add_waypoint(
+            id,
+            Waypoint {
+                x: i as f64,
+                y: (i * 2) as f64,
+            },
+            100 + i as u64,
+            if i == 1 {
+                Some("Костёр не занялся")
+            } else {
+                None
+            },
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    let route = s.route(id).unwrap();
+    assert_eq!(route.len(), 3);
+    assert_eq!(route[0].point.x, 0.0);
+    assert_eq!(route[2].point.y, 4.0);
+    assert_eq!(route[1].note.as_deref(), Some("Костёр не занялся"));
+    assert!(route[0].note.is_none(), "тихий привал остаётся без записи");
+}
+
+#[test]
+fn у_каждого_героя_свой_путь() {
+    let s = store();
+    let a = s.create_character(&draft("Первый", Class::Wizard)).unwrap();
+    let b = s
+        .create_character(&draft("Второй", Class::Warrior))
+        .unwrap();
+    s.add_waypoint(a, Waypoint { x: 5.0, y: 5.0 }, 50, None)
+        .unwrap();
+
+    assert_eq!(s.route(a).unwrap().len(), 1);
+    assert!(s.route(b).unwrap().is_empty());
+}
+
+#[test]
+fn удаление_стирает_и_маршрут() {
+    let s = store();
+    let id = s.create_character(&draft("Артём", Class::Ranger)).unwrap();
+    s.add_waypoint(id, Waypoint { x: 1.0, y: 1.0 }, 30, None)
+        .unwrap();
+    s.wipe().unwrap();
+
+    let n: i64 = s
+        .conn
+        .query_row("SELECT COUNT(*) FROM route", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
 }
