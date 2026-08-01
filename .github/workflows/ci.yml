@@ -62,7 +62,18 @@ jobs:
         run: cargo clippy --all-targets --all-features
 
       - name: Тесты
-        run: cargo test --all-features
+        # На macOS гоняем всё. На Windows и Linux — всё, кроме крейта
+        # приложения: его тестовый файл требует библиотек webview рядом с
+        # собой и падает ещё до первой проверки. Логика там платформенная
+        # ровно нигде, и на macOS она покрыта целиком; здесь важно, что
+        # платформенный код перехвата собирается и проходит линтер.
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo test --all-features
+          else
+            cargo test --all-features --workspace --exclude shlick-app
+          fi
+        shell: bash
 
   frontend:
     name: Интерфейс

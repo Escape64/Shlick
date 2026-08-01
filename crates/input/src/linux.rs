@@ -25,9 +25,16 @@ use crate::{Capture, CaptureError, GestureTracker, Permission, ScrollCoalescer};
 use evdev::{Device, EventSummary, EventType, KeyCode, RelativeAxisCode};
 use shlick_core::{Action, ActionKind};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// Пауза между опросами устройства, когда событий нет.
+///
+/// Чтение сделано неблокирующим: иначе поток застрял бы внутри `read` и не
+/// заметил просьбы остановиться, а завершение программы подвисало бы.
+const IDLE_POLL: Duration = Duration::from_millis(20);
 
 /// Устройства, которые нам интересны: клавиатуры и мыши.
 ///
@@ -102,16 +109,32 @@ where
     }
 
     let stop = Arc::new(AtomicBool::new(false));
-    let sink = Arc::new(sink);
     let started = Instant::now();
     let mut threads = Vec::new();
 
-    // По потоку на устройство: чтение блокирующее, а сводить их в один опрос
-    // ради экономии потока не стоит — устройств единицы, и спят они почти
-    // всё время.
+    // Устройств несколько, а приёмник один и делиться между потоками не
+    // обязан — по типу он только `Send`. Поэтому потоки устройств складывают
+    // действия в канал, а зовёт приёмник один поток. Заодно приёмник всегда
+    // вызывается из одного места, что проще и для вызывающего.
+    let (tx, rx) = mpsc::channel::<Action>();
+
+    threads.push(
+        std::thread::Builder::new()
+            .name("shlick-input".into())
+            .spawn(move || {
+                for action in rx {
+                    sink(action);
+                }
+            })
+            .map_err(|e| CaptureError::TapFailed(e.to_string()))?,
+    );
+
     for mut device in devices {
         let stop = Arc::clone(&stop);
-        let sink = Arc::clone(&sink);
+        let tx = tx.clone();
+        // Неблокирующее чтение: иначе поток застрянет внутри `read` и не
+        // заметит просьбы остановиться.
+        let _ = device.set_nonblocking(true);
         let thread = std::thread::Builder::new()
             .name("shlick-input".into())
             .spawn(move || {
@@ -119,12 +142,16 @@ where
                 let right = GestureTracker::new();
                 let scroll = ScrollCoalescer::new();
                 let emit = |kind: ActionKind| {
-                    sink(Action::new(kind, started.elapsed().as_millis() as u64));
+                    let _ = tx.send(Action::new(kind, started.elapsed().as_millis() as u64));
                 };
 
                 while !stop.load(Ordering::Relaxed) {
                     let events = match device.fetch_events() {
                         Ok(e) => e,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(IDLE_POLL);
+                            continue;
+                        }
                         // Устройство отключили — поток просто заканчивается.
                         Err(_) => return,
                     };
@@ -181,10 +208,9 @@ where
             .map_err(|e| CaptureError::TapFailed(e.to_string()))?;
         threads.push(thread);
     }
+    // Свой конец канала отпускаем: пока живы потоки устройств, канал открыт,
+    // а когда они закончатся — поток приёмника выйдет сам.
+    drop(tx);
 
     Ok(Capture::new(Handle { stop, threads }))
 }
-
-/// Сколько ждать, прежде чем считать устройство отвалившимся.
-#[allow(dead_code)]
-const READ_TIMEOUT: Duration = Duration::from_millis(250);
