@@ -2,23 +2,10 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import CreateCharacter from "./CreateCharacter";
 import { Journal, PendingChoice } from "./Journey";
+import Hero from "./Hero";
+import Heroes, { lookOf, type CharacterView } from "./Heroes";
 import "./App.css";
 
-type CharacterView = {
-  id: number;
-  name: string;
-  class: string;
-  class_name: string;
-  level: number;
-  total_xp: number;
-  progress: number;
-  steps: number;
-  intellect: number;
-  agility: number;
-  strength: number;
-  endurance: number;
-  archived: boolean;
-};
 
 type Choice = { id: string; prompt: string; options: string[] };
 
@@ -121,16 +108,26 @@ function Live({
   snap,
   hero,
   journalKey,
+  onHeroes,
 }: {
   snap: Snapshot;
   hero: CharacterView;
   journalKey: number;
+  onHeroes: () => void;
 }) {
   return (
     <div className="panel">
-      <h1>
-        {hero.name} · {hero.class_name} · уровень {hero.level}
-      </h1>
+      <div className="hero-head">
+        <div className="hero-frame">
+          <Hero look={lookOf(hero)} />
+        </div>
+        <h1>
+          {hero.name} · {hero.class_name} · уровень {hero.level}
+        </h1>
+        <button className="secondary heroes-link" onClick={onHeroes}>
+          Герои
+        </button>
+      </div>
       <div className="xpbar">
         <div style={{ width: `${Math.round(hero.progress * 100)}%` }} />
       </div>
@@ -180,6 +177,7 @@ export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [journalKey, setJournalKey] = useState(0);
+  const [screen, setScreen] = useState<"game" | "heroes" | "create">("game");
   const [error, setError] = useState<string | null>(null);
 
   async function refreshPermission() {
@@ -227,10 +225,35 @@ export default function App() {
 
   if (!snap) return <div className="panel">Запускаюсь…</div>;
 
-  if (!snap.character) {
+  const refresh = async () => {
+    setSnap(await invoke<Snapshot>("snapshot"));
+    setChoice(await invoke<Choice | null>("pending_choice"));
+    setJournalKey((k) => k + 1);
+  };
+
+  // Персонажа нет вовсе — только создание, отменять нечего.
+  if (!snap.character || screen === "create") {
     return (
       <CreateCharacter
-        onCreated={async () => setSnap(await invoke<Snapshot>("snapshot"))}
+        onCreated={async () => {
+          setScreen("game");
+          await refresh();
+        }}
+        onCancel={snap.character ? () => setScreen("heroes") : undefined}
+      />
+    );
+  }
+
+  if (screen === "heroes") {
+    return (
+      <Heroes
+        activeId={snap.character.id}
+        onSwitched={async () => {
+          setScreen("game");
+          await refresh();
+        }}
+        onCreateNew={() => setScreen("create")}
+        onBack={() => setScreen("game")}
       />
     );
   }
@@ -248,7 +271,12 @@ export default function App() {
           }}
         />
       )}
-      <Live snap={snap} hero={snap.character} journalKey={journalKey} />
+      <Live
+        snap={snap}
+        hero={snap.character}
+        journalKey={journalKey}
+        onHeroes={() => setScreen("heroes")}
+      />
     </>
   );
 }

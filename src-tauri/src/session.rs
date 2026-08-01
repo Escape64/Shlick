@@ -44,6 +44,7 @@ pub struct CharacterView {
     pub agility: u8,
     pub strength: u8,
     pub endurance: u8,
+    pub appearance: String,
     pub archived: bool,
 }
 
@@ -62,6 +63,7 @@ impl CharacterView {
             agility: c.stats.agility,
             strength: c.stats.strength,
             endurance: c.stats.endurance,
+            appearance: c.appearance.clone(),
             archived: c.archived,
         }
     }
@@ -325,9 +327,14 @@ impl Session {
         Ok(list.iter().map(CharacterView::of).collect())
     }
 
-    pub fn create_character(&self, draft: &CharacterDraft) -> Result<i64, String> {
+    pub fn create_character(
+        &self,
+        draft: &CharacterDraft,
+        appearance: &str,
+    ) -> Result<i64, String> {
         let id = self.with_store(|s| {
             let id = s.create_character(draft)?;
+            s.set_appearance(id, appearance)?;
             // Дневник не должен встречать нового игрока пустотой.
             s.add_journal(id, "start", journey::JOURNEY_START)?;
             Ok(id)
@@ -630,7 +637,7 @@ mod tests {
         let session = Session::open(&dir.join("shlick.db")).unwrap();
         let mut draft = CharacterDraft::new("Артём", Class::Wizard);
         draft.spent_intellect = 3;
-        session.create_character(&draft).unwrap();
+        session.create_character(&draft, "{}").unwrap();
         Temp { dir, session }
     }
 
@@ -836,7 +843,7 @@ mod tests {
 
         let mut draft = CharacterDraft::new("Второй", Class::Warrior);
         draft.spent_strength = 3;
-        t.session.create_character(&draft).unwrap();
+        t.session.create_character(&draft, "{}").unwrap();
 
         let fresh = t.session.journal(10).unwrap();
         assert_eq!(fresh.len(), 1, "новый герой не наследует чужой дневник");
