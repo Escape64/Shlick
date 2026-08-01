@@ -1,9 +1,9 @@
 # Проверка каждой правки.
 #
-# Собираем только под macOS, и это осознанно: перехват ввода написан пока
-# только для неё, а под Windows и Linux лежат честные заглушки. Добавить эти
-# платформы в матрицу стоит тогда, когда там появится настоящий код, — иначе
-# CI будет зелёным, ничего толком не проверяя.
+# Собираем на всех трёх системах: перехват ввода написан для каждой, и код там
+# платформенный — компилятор и линковщик ловят в нём куда больше, чем можно
+# заметить глазами. Для Windows и Linux это единственная доступная проверка:
+# живых машин под рукой нет.
 #
 # Сам бандл приложения здесь не собирается: `tauri build` требует сертификат
 # подписи `Shlick Dev`, которого на чужой машине нет. Проверяем то, что можно
@@ -23,10 +23,23 @@ env:
 
 jobs:
   rust:
-    name: Rust
-    runs-on: macos-latest
+    name: Rust · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v5
+
+      - name: Системные библиотеки
+        if: runner.os == 'Linux'
+        # Tauri под Linux собирается поверх WebKitGTK, его заголовки нужны
+        # даже для проверки типов.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf libudev-dev
 
       - name: Поставить Rust
         run: rustup component add clippy rustfmt
@@ -42,13 +55,25 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       - name: Форматирование
+        if: runner.os == 'macOS'
         run: cargo fmt --all --check
 
       - name: Линтер
         run: cargo clippy --all-targets --all-features
 
       - name: Тесты
-        run: cargo test --all-features
+        # На macOS гоняем всё. На Windows и Linux — всё, кроме крейта
+        # приложения: его тестовый файл требует библиотек webview рядом с
+        # собой и падает ещё до первой проверки. Логика там платформенная
+        # ровно нигде, и на macOS она покрыта целиком; здесь важно, что
+        # платформенный код перехвата собирается и проходит линтер.
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo test --all-features
+          else
+            cargo test --all-features --workspace --exclude shlick-app
+          fi
+        shell: bash
 
   frontend:
     name: Интерфейс

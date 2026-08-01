@@ -37,6 +37,18 @@
     ],
     "macOS": {
       "signingIdentity": "Shlick Dev"
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/udev/rules.d/70-shlick-input.rules": "udev/70-shlick-input.rules"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/udev/rules.d/70-shlick-input.rules": "udev/70-shlick-input.rules"
+        }
+      }
     }
   }
 }
