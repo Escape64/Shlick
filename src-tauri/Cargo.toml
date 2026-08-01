@@ -21,8 +21,10 @@ tauri-build = { version = "2", features = [] }
 shlick-core = { path = "../crates/core" }
 shlick-input = { path = "../crates/input" }
 shlick-store = { path = "../crates/store" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-autostart = "2.5.1"
+tauri-plugin-dialog = "2.7.2"
 
