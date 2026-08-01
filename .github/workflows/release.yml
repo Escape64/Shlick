@@ -146,6 +146,10 @@ jobs:
       - name: Создать выпуск
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Задание не делает checkout — клонировать репозиторий ради выкладки
+          # незачем. Но `gh` без него не знает, о каком репозитории речь, и
+          # ругается «not a git repository». Говорим прямо.
+          GH_REPO: ${{ github.repository }}
         run: |
           notes=$(mktemp)
           {
