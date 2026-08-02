@@ -6,6 +6,7 @@ import Hero from "./Hero";
 import Heroes, { lookOf, type CharacterView } from "./Heroes";
 import Settings from "./Settings";
 import Map from "./Map";
+import UpdateBanner from "./Update";
 import "./App.css";
 
 
@@ -316,6 +317,7 @@ export default function App() {
 
   return (
     <>
+      <UpdateBanner />
       {error && <p className="error">{error}</p>}
       {choice && (
         <PendingChoice

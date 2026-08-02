@@ -49,6 +49,18 @@
           "/usr/lib/udev/rules.d/70-shlick-input.rules": "udev/70-shlick-input.rules"
         }
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/Escape64/Shlick/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4N0QxMjJGQTRFRjBCQTIKUldTaUMrK2tMeEo5U0RPazNONWZJWDNZczdzMkxrekhEblEyQi8xVTJrL3Fyc0dOcSt5aldlTmUK",
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
