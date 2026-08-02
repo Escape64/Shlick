@@ -29,11 +29,17 @@ jobs:
           - os: macos-latest
             # Универсальный образ: иначе на компьютерах с процессором Intel
             # программа просто не запустится.
-            args: --target universal-apple-darwin --bundles dmg
-            out: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            args: --target universal-apple-darwin --bundles app,dmg
+            out: |
+              target/universal-apple-darwin/release/bundle/dmg/*.dmg
+              target/universal-apple-darwin/release/bundle/macos/*.tar.gz
+              target/universal-apple-darwin/release/bundle/macos/*.tar.gz.sig
           - os: windows-latest
             args: --bundles nsis
-            out: target/release/bundle/nsis/*.exe
+            out: |
+              target/release/bundle/nsis/*.exe
+              target/release/bundle/nsis/*.nsis.zip
+              target/release/bundle/nsis/*.nsis.zip.sig
           - os: ubuntu-latest
             args: --bundles deb,rpm
             out: |
@@ -123,6 +129,12 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Собрать
+        env:
+          # Ключ подписи обновлений. Свой, отдельный от сертификата Apple:
+          # тот подтверждает издателя системе, а этот — что обновление
+          # пришло от нас, а не подменено по дороге.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npm run tauri build -- ${{ matrix.args }}
 
       - uses: actions/upload-artifact@v4
@@ -188,3 +200,59 @@ jobs:
             --title "${GITHUB_REF#refs/tags/}" \
             --notes-file "$notes" \
             $(find сборки -type f | tr '\n' ' ')
+
+      - name: Описание версии для автообновления
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, datetime
+
+          tag = os.environ["GITHUB_REF"].removeprefix("refs/tags/")
+          base = f"https://github.com/{os.environ['GH_REPO']}/releases/download/{tag}"
+          root = pathlib.Path("сборки")
+
+          def найти(шаблон):
+              return next(iter(sorted(root.rglob(шаблон))), None)
+
+          платформы = {}
+
+          # macOS: образ универсальный, поэтому одна сборка обслуживает обе
+          # архитектуры — обе записи указывают на один файл.
+          mac = найти("*.app.tar.gz")
+          if mac and (sig := найти("*.app.tar.gz.sig")):
+              запись = {"signature": sig.read_text().strip(), "url": f"{base}/{mac.name}"}
+              платформы["darwin-aarch64"] = запись
+              платформы["darwin-x86_64"] = запись
+
+          win = найти("*.nsis.zip")
+          if win and (sig := найти("*.nsis.zip.sig")):
+              платформы["windows-x86_64"] = {
+                  "signature": sig.read_text().strip(),
+                  "url": f"{base}/{win.name}",
+              }
+
+          # Linux сюда не попадает намеренно: обновлять на месте Tauri умеет
+          # только AppImage, а мы раздаём deb и rpm — они кладут правило
+          # доступа к устройствам ввода, чего AppImage не может. Там
+          # программа просто покажет ссылку на страницу выпусков.
+          if not платформы:
+              raise SystemExit("не нашлось ни одного файла обновления")
+
+          pathlib.Path("latest.json").write_text(
+              json.dumps(
+                  {
+                      "version": tag.removeprefix("v"),
+                      "notes": f"Подробности — на странице выпуска {tag}.",
+                      "pub_date": datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z"),
+                      "platforms": платформы,
+                  },
+                  ensure_ascii=False,
+                  indent=2,
+              )
+              + "\n"
+          )
+          print("платформы с обновлением:", ", ".join(платформы))
+          PY
+          gh release upload "${GITHUB_REF#refs/tags/}" latest.json

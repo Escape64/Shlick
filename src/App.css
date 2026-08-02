@@ -522,3 +522,22 @@ button:disabled {
 .map-key.event { background: var(--red); }
 .map-key.rest { background: var(--parchment-dim); }
 .map-key.here { background: var(--gold); }
+
+/* --- предложение обновиться --- */
+
+.panel.update {
+  margin-bottom: 16px;
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--parchment-dim);
+}
+
+.panel.update b {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--wood-dark);
+}
+
+.panel.update code {
+  padding: 0 3px;
+  background: var(--parchment);
+}
